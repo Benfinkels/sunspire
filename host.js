@@ -7,6 +7,7 @@
 
   var LOGICAL_W = 960;
   var LOGICAL_H = 540;
+  var APP_VERSION = "0.1.0";
   var SAVE_KEY = "sunspire_save_v3";
   var CODE_PREFIX = "SUNSPIRE1:";
 
@@ -202,7 +203,7 @@
     var s = activeScene && activeScene.getSnapshot ? activeScene.getSnapshot() : {};
     var gear = s.gear || {};
     var lines = [
-      "=== SUNSPIRE PLAYTEST REPORT ===",
+      "=== SUNSPIRE PLAYTEST REPORT (v" + APP_VERSION + ") ===",
       "Progress: Floor " + (s.depth || 1) + "-" + (s.stage || 1) + " (Best: " + (s.maxDepth || 1) + ", Ascension: T" + (s.ascension || 0) + ")",
       "Realm: " + (s.biome || "Unknown") + (s.farmingGate ? " [CAMPED AT GATEKEEPER: " + (s.boss || "") + "]" : ""),
       "Hero: " + (s.heroClass || "?") + " Lv." + (s.lvl || 1) + " | Stance: " + String(s.stance || "fury").toUpperCase(),
@@ -241,7 +242,7 @@
       if (!liveMeta) return;
       var s = activeScene && activeScene.getSnapshot ? activeScene.getSnapshot() : {};
       liveMeta.innerHTML =
-        "<b>Floor " + (s.depth || 1) + "-" + (s.stage || 1) + "</b> · " + escapeHtml(s.biome || "") + "<br>" +
+        "<b>Floor " + (s.depth || 1) + "-" + (s.stage || 1) + "</b> · " + escapeHtml(s.biome || "") + " · <b>v" + APP_VERSION + "</b><br>" +
         escapeHtml(s.heroClass || "") + " Lv." + (s.lvl || 1) + " · " + (s.bosses || 0) + " Bosses · " + escapeHtml(deviceLabel());
     }
 
