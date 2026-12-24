@@ -16,6 +16,7 @@ def check(cond, msg):
 required = [
     "index.html", "manifest.json", "sw.js", "styles.css", "sunspire_core.css",
     "host.js", "README.md",
+    "games/sfx.js", "games/qrcode.js",
     "games/dungeon_atlas.js", "games/dungeon_data.js", "games/desk_dungeon.js",
     "assets/icon-192.png", "assets/icon-512.png", "assets/apple-touch-icon.png",
 ]
@@ -42,6 +43,7 @@ pii_patterns = [
 text_files = [
     ROOT / "index.html", ROOT / "styles.css", ROOT / "sunspire_core.css",
     ROOT / "host.js", ROOT / "sw.js", ROOT / "manifest.json", ROOT / "README.md",
+    ROOT / "games/sfx.js", ROOT / "games/qrcode.js",
     ROOT / "games/dungeon_atlas.js", ROOT / "games/dungeon_data.js", ROOT / "games/desk_dungeon.js",
 ]
 for tf in text_files:
@@ -68,11 +70,15 @@ check(len(trait_ids) >= 12, f"Expected >=12 gear traits, found {len(trait_ids)}"
 missing_icons = [t for t in trait_ids if not (ROOT / f"assets/dungeon/icons/{t}.webp").is_file()]
 check(not missing_icons, f"Missing trait icons: {missing_icons}")
 
-# 6. Verify desk_dungeon.js starts with legacyRelic: null and has onResume + getSnapshot
+# 6. Verify desk_dungeon.js starts with legacyRelic: null and has onResume + getSnapshot + QoL hooks
 dd_js = (ROOT / "games/desk_dungeon.js").read_text(encoding="utf-8")
 check("legacyRelic: null," in dd_js, "desk_dungeon.js should default legacyRelic to null")
 check("onResume: function" in dd_js, "desk_dungeon.js missing onResume hook")
 check("getSnapshot: function" in dd_js, "desk_dungeon.js missing getSnapshot hook")
+check("toggleSpeed: function" in dd_js, "desk_dungeon.js missing toggleSpeed hook")
+check("toggleDps: function" in dd_js, "desk_dungeon.js missing toggleDps hook")
+check("function applyAutoCounter()" in dd_js, "desk_dungeon.js missing applyAutoCounter")
+check("function ensureBounties()" in dd_js, "desk_dungeon.js missing ensureBounties")
 
 if errors:
     print("FAIL:")

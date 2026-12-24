@@ -89,6 +89,356 @@ html, body {
   transform: scale(0.94);
 }
 
+.dd-top-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  flex-shrink: 0;
+}
+
+.dd-top-tools .dd-menu-btn {
+  margin-left: 0;
+}
+
+.dd-spd-btn {
+  width: auto;
+  min-width: 30px;
+  padding: 0 6px;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.dd-menu-btn.active {
+  border-color: #fde047;
+  background: linear-gradient(180deg, rgba(133, 88, 22, 0.94), rgba(66, 40, 12, 0.96));
+  color: #fffbeb;
+  box-shadow: 0 0 8px rgba(253, 224, 71, 0.35);
+}
+
+.dd-menu-btn.muted {
+  opacity: 0.62;
+}
+
+/* Floating Live DPS & Synergy Breakdown Meter */
+.dd-dps-panel {
+  position: absolute;
+  top: 52px;
+  right: 14px;
+  width: 215px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(181, 137, 50, 0.55);
+  background: rgba(15, 9, 11, 0.88);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.75);
+  pointer-events: auto;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.dd-dps-panel.hidden {
+  display: none;
+}
+
+.dd-dps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fde68a;
+  letter-spacing: 0.5px;
+}
+
+.dd-dps-rst {
+  border: 1px solid rgba(181, 137, 50, 0.45);
+  background: rgba(34, 20, 22, 0.9);
+  color: #d6c29f;
+  border-radius: 3px;
+  width: 20px;
+  height: 18px;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.dd-dps-row {
+  display: grid;
+  grid-template-columns: 50px 1fr 66px;
+  align-items: center;
+  gap: 6px;
+  font-family: Consolas, monospace;
+  font-size: 9.5px;
+  color: #d6c29f;
+}
+
+.dd-dps-lbl {
+  font-weight: 700;
+}
+
+.dd-dps-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.dd-dps-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.2s ease;
+}
+
+.dd-dps-val {
+  text-align: right;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+/* Saved Party Loadouts Strip */
+.dd-loadout-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.dd-loadout-cell {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid rgba(154, 116, 43, 0.4);
+  border-radius: 4px;
+  background: rgba(20, 12, 14, 0.85);
+  overflow: hidden;
+}
+
+.dd-loadout-cell.saved {
+  border-color: rgba(212, 175, 55, 0.7);
+}
+
+.dd-lo-apply {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: #e7d7bc;
+  padding: 6px 8px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dd-lo-apply b {
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  color: #f5d07a;
+  letter-spacing: 0.6px;
+}
+
+.dd-lo-apply span {
+  font-family: Consolas, monospace;
+  font-size: 9.5px;
+  color: #b8a184;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dd-lo-save {
+  width: 30px;
+  border: none;
+  border-left: 1px solid rgba(154, 116, 43, 0.35);
+  background: rgba(44, 26, 20, 0.85);
+  color: #fde68a;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dd-lo-save:hover,
+.dd-lo-apply:hover {
+  background: rgba(212, 175, 55, 0.14);
+}
+
+/* Codex: Daily Bounties + Bestiary */
+.dd-codex-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dd-codex-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: Consolas, monospace;
+  font-size: 11px;
+  color: #f5d07a;
+  letter-spacing: 0.6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(181, 137, 50, 0.25);
+}
+
+.dd-codex-head span {
+  font-size: 10px;
+  color: #b8a184;
+}
+
+.dd-bounty-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.dd-bounty-card {
+  padding: 8px 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(154, 116, 43, 0.42);
+  background: rgba(20, 12, 14, 0.88);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.dd-bounty-card.ready {
+  border-color: #fde047;
+  box-shadow: 0 0 12px rgba(253, 224, 71, 0.22);
+}
+
+.dd-bounty-card.claimed {
+  opacity: 0.6;
+}
+
+.dd-bounty-lbl {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #f3e7d0;
+}
+
+.dd-bounty-bar {
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.dd-bounty-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #d4af37, #fde047);
+}
+
+.dd-bounty-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: Consolas, monospace;
+  font-size: 9.5px;
+  color: #c7b497;
+}
+
+.dd-bounty-claim {
+  padding: 3px 8px;
+  font-size: 9.5px;
+}
+
+.dd-bounty-done {
+  color: #34d399;
+  font-weight: 800;
+}
+
+.dd-bounty-wip {
+  color: #9e8a72;
+}
+
+.dd-bestiary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+
+.dd-best-card {
+  padding: 6px;
+  border-radius: 4px;
+  border: 1px solid rgba(154, 116, 43, 0.32);
+  background: rgba(18, 11, 13, 0.86);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 4px;
+}
+
+.dd-best-card.boss {
+  border-color: rgba(212, 175, 55, 0.65);
+  background: linear-gradient(180deg, rgba(42, 20, 22, 0.9), rgba(18, 11, 13, 0.92));
+}
+
+.dd-best-art {
+  width: 58px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dd-best-art img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.dd-best-card.unseen .dd-best-art img {
+  filter: brightness(0) contrast(1.4);
+  opacity: 0.45;
+}
+
+.dd-best-name {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #f3e7d0;
+  line-height: 1.2;
+}
+
+.dd-best-sub {
+  font-family: Consolas, monospace;
+  font-size: 9px;
+  color: #b8a184;
+}
+
+/* QR Code Save Transfer Box */
+.tm-qr-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(212, 175, 55, 0.42);
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.tm-qr-wrap.hidden {
+  display: none;
+}
+
+.tm-qr-wrap canvas {
+  border-radius: 3px;
+  background: #ffffff;
+  flex-shrink: 0;
+  width: 150px;
+  height: 150px;
+  image-rendering: pixelated;
+}
+
+.tm-qr-note {
+  font-size: 12px;
+  line-height: 1.45;
+  color: #e7d7bc;
+}
+
 /* Portrait phone rotate hint (only shown on narrow portrait screens) */
 .portrait-hint {
   display: none;
