@@ -47,7 +47,12 @@
               <p class="tm-hint">Move your run between Windows and iPhone, or share your save if you hit a bug.</p>
               <div class="tm-row">
                 <button id="tmCopySave" class="tm-btn gold">📋 COPY SAVE CODE</button>
+                <button id="tmShowQr" class="tm-btn">📱 SHOW QR CODE</button>
                 <button id="tmResetSave" class="tm-btn danger">↺ RESET RUN</button>
+              </div>
+              <div id="tmQrWrap" class="tm-qr-wrap hidden">
+                <canvas id="tmQrCanvas"></canvas>
+                <div class="tm-qr-note">Point your iPhone Camera at this QR code to open &amp; load your run directly.</div>
               </div>
               <textarea id="tmSaveBox" class="tm-textarea mono" rows="3" placeholder="Paste a SUNSPIRE1:... save code here to load it"></textarea>
               <div class="tm-row">
@@ -71,6 +76,8 @@
     <div id="portraitHint" class="portrait-hint">↻ Rotate phone sideways for full-screen view</div>
   </div>
 
+  <script src="games/sfx.js"></script>
+  <script src="games/qrcode.js"></script>
   <script src="host.js"></script>
   <script src="games/dungeon_atlas.js"></script>
   <script src="games/dungeon_data.js"></script>

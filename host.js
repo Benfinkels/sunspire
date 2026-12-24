@@ -26,6 +26,21 @@
     return hr >= 0 && hr < 5;
   }
 
+  function isSolarNoonHour() {
+    var hr = new Date().getHours();
+    return hr >= 11 && hr < 14;
+  }
+
+  function isGoldenHour() {
+    var hr = new Date().getHours();
+    return hr >= 17 && hr < 20;
+  }
+
+  function isWeekendDay() {
+    var d = new Date().getDay();
+    return d === 0 || d === 6;
+  }
+
   var life = {
     buffs: [],
     ledger: [],
@@ -38,6 +53,9 @@
       active_game: "",
       gpu_overdrive: false,
       blood_moon: isBloodMoonHour(),
+      solar_noon: isSolarNoonHour(),
+      golden_hour: isGoldenHour(),
+      weekend_raid: isWeekendDay(),
       weather_mod: "clear",
       sheldon_awake: false
     },
@@ -237,6 +255,9 @@
     var saveBox = document.getElementById("tmSaveBox");
     var saveMsg = document.getElementById("tmSaveMsg");
     var resetBtn = document.getElementById("tmResetSave");
+    var qrWrap = document.getElementById("tmQrWrap");
+    var qrCanvas = document.getElementById("tmQrCanvas");
+    var showQrBtn = document.getElementById("tmShowQr");
 
     function refreshMeta() {
       if (!liveMeta) return;
@@ -250,6 +271,7 @@
       refreshMeta();
       setStatus(fbMsg, "");
       setStatus(saveMsg, "");
+      if (qrWrap) qrWrap.classList.add("hidden");
       resetArmed = false;
       if (resetBtn) resetBtn.textContent = "↺ RESET RUN";
       selectTab(tabName || "feedback");
@@ -322,6 +344,33 @@
       });
     });
 
+    if (showQrBtn && qrWrap && qrCanvas) {
+      showQrBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (activeScene && activeScene.forceSave) activeScene.forceSave();
+        var saved = readLocalSave();
+        if (!saved) {
+          setStatus(saveMsg, "No save found yet.", true);
+          return;
+        }
+        try {
+          var code = encodeSaveCode(saved);
+          saveBox.value = code;
+          var baseUrl = (window.location.origin && window.location.origin !== "null")
+            ? (window.location.origin + window.location.pathname)
+            : "https://benfinkels.github.io/sunspire/";
+          var qrPayload = baseUrl + "#save=" + encodeURIComponent(code);
+          // Fall back to raw code if URL wrapper exceeds QR capacity
+          if (qrPayload.length > 2600) qrPayload = code;
+          window.SUNSPIRE_QR.renderToCanvas(qrCanvas, qrPayload, 210);
+          qrWrap.classList.remove("hidden");
+          setStatus(saveMsg, "QR ready! Scan with your iPhone Camera to transfer this run.");
+        } catch (err) {
+          setStatus(saveMsg, "QR error: " + err.message, true);
+        }
+      });
+    }
+
     document.getElementById("tmLoadSave").addEventListener("click", function (e) {
       e.stopPropagation();
       try {
@@ -352,9 +401,61 @@
       window.location.reload();
     });
 
-    // Inject native-styled gear button into Sunspire's top banner once the scene builds its DOM
+    // Inject native-styled utility buttons into Sunspire's top banner once the scene builds its DOM
     var banner = stageEl.querySelector(".dd-banner");
     if (banner && !banner.querySelector(".dd-menu-btn")) {
+      var tools = document.createElement("div");
+      tools.className = "dd-top-tools";
+
+      var spdBtn = document.createElement("button");
+      spdBtn.className = "dd-menu-btn dd-spd-btn";
+      spdBtn.type = "button";
+      spdBtn.title = "Toggle Combat Speed (1x / 2x)";
+      spdBtn.setAttribute("aria-label", "Combat Speed");
+      var initSpd = (activeScene && activeScene.getSpeed) ? activeScene.getSpeed() : 1;
+      spdBtn.textContent = initSpd + "x";
+      if (initSpd === 2) spdBtn.classList.add("active");
+      spdBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.play("click");
+        var nextSpd = (activeScene && activeScene.toggleSpeed) ? activeScene.toggleSpeed() : 1;
+        spdBtn.textContent = nextSpd + "x";
+        spdBtn.classList.toggle("active", nextSpd === 2);
+      });
+      tools.appendChild(spdBtn);
+
+      var dpsBtn = document.createElement("button");
+      dpsBtn.className = "dd-menu-btn dd-dps-btn";
+      dpsBtn.type = "button";
+      dpsBtn.title = "Toggle Live DPS & Synergy Breakdown";
+      dpsBtn.setAttribute("aria-label", "DPS Meter");
+      dpsBtn.textContent = "📊";
+      dpsBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.play("click");
+        var open = (activeScene && activeScene.toggleDps) ? activeScene.toggleDps() : false;
+        dpsBtn.classList.toggle("active", !!open);
+      });
+      tools.appendChild(dpsBtn);
+
+      var sfxBtn = document.createElement("button");
+      sfxBtn.className = "dd-menu-btn dd-sfx-btn";
+      sfxBtn.type = "button";
+      sfxBtn.title = "Toggle Sound Effects";
+      sfxBtn.setAttribute("aria-label", "Sound Effects");
+      function syncSfxBtn() {
+        var m = window.SUNSPIRE_SFX ? window.SUNSPIRE_SFX.isMuted() : true;
+        sfxBtn.textContent = m ? "🔇" : "🔊";
+        sfxBtn.classList.toggle("muted", m);
+      }
+      syncSfxBtn();
+      sfxBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.toggleMute();
+        syncSfxBtn();
+      });
+      tools.appendChild(sfxBtn);
+
       var btn = document.createElement("button");
       btn.className = "dd-menu-btn";
       btn.type = "button";
@@ -363,9 +464,28 @@
       btn.textContent = "⚙";
       btn.addEventListener("click", function (e) {
         e.stopPropagation();
+        if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.play("click");
         openModal("feedback");
       });
-      banner.appendChild(btn);
+      tools.appendChild(btn);
+
+      banner.appendChild(tools);
+    }
+
+    // Auto-open Save Transfer modal if launched via a scanned QR #save=SUNSPIRE1:... link
+    if (window.location.hash && window.location.hash.indexOf("#save=") === 0) {
+      try {
+        var incoming = decodeURIComponent(window.location.hash.slice(6));
+        if (incoming.indexOf(CODE_PREFIX) === 0) {
+          decodeSaveCode(incoming);
+          saveBox.value = incoming;
+          openModal("save");
+          setStatus(saveMsg, "QR save detected! Tap LOAD SAVE CODE below to import.");
+          if (window.history && window.history.replaceState) {
+            window.history.replaceState(null, "", window.location.pathname + window.location.search);
+          }
+        }
+      } catch (e) {}
     }
   }
 
@@ -408,11 +528,17 @@
       if (e.persisted) checkResumeCatchup();
     });
 
-    // Refresh local Blood Moon status every minute
+    // Refresh local time-of-day & weekend runes every minute
     setInterval(function () {
-      var next = isBloodMoonHour();
-      if (next !== life.flags.blood_moon) {
-        life.flags.blood_moon = next;
+      var bm = isBloodMoonHour();
+      var sn = isSolarNoonHour();
+      var gh = isGoldenHour();
+      var wk = isWeekendDay();
+      if (bm !== life.flags.blood_moon || sn !== life.flags.solar_noon || gh !== life.flags.golden_hour || wk !== life.flags.weekend_raid) {
+        life.flags.blood_moon = bm;
+        life.flags.solar_noon = sn;
+        life.flags.golden_hour = gh;
+        life.flags.weekend_raid = wk;
         if (activeScene && activeScene.onLifeUpdate) activeScene.onLifeUpdate(life);
       }
     }, 60000);

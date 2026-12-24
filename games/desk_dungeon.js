@@ -16,6 +16,10 @@
   var gateEl = null;
   var scoutEl = null;
   var crossEl = null;
+  var dpsEl = null;
+  var dpsOpen = false;
+  var dpsEvents = [];
+  var codexAct = 1;
   var scoutOpen = false;
   var drawerTab = "armory";
   var drawerOpen = false;
@@ -86,9 +90,162 @@
       banner: defaultItem("banner", "Sunspire Standard", 10, 1, "valor_std")
     },
     satchel: [],
+    combatSpeed: 1,
+    loadouts: [null, null, null],
+    bestiary: { bosses: {}, enemies: {} },
+    bounties: { day: "", list: [] },
     legacyRelic: null,
     lastSaveTs: Date.now()
   };
+
+  function sfx(kind, param) {
+    if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.play(kind, param);
+  }
+
+  function todayKey() {
+    var d = new Date();
+    var m = String(d.getMonth() + 1);
+    var day = String(d.getDate());
+    return d.getFullYear() + "-" + (m.length < 2 ? "0" + m : m) + "-" + (day.length < 2 ? "0" + day : day);
+  }
+
+  var BOUNTY_POOL = [
+    { id: "kills", label: "Slay 25 Spire Foes", goal: 25, goldMult: 14, shards: 6 },
+    { id: "bosses", label: "Slay 2 Gatekeeper Bosses", goal: 2, goldMult: 22, shards: 12 },
+    { id: "synergies", label: "Trigger 6 Combat Synergies", goal: 6, goldMult: 18, shards: 10 },
+    { id: "ults", label: "Unleash 4 Hero Ultimates", goal: 4, goldMult: 16, shards: 8 },
+    { id: "forge", label: "Temper or Reforge 2 Gear", goal: 2, goldMult: 15, shards: 8 },
+    { id: "elite", label: "Clear 1 Elite Gauntlet Boss", goal: 1, goldMult: 28, shards: 15 }
+  ];
+
+  function ensureBounties() {
+    var key = todayKey();
+    if (dd.bounties && dd.bounties.day === key && Array.isArray(dd.bounties.list) && dd.bounties.list.length === 3) {
+      return dd.bounties;
+    }
+    var hash = 0;
+    for (var i = 0; i < key.length; i++) hash = ((hash * 31) + key.charCodeAt(i)) >>> 0;
+    var pool = BOUNTY_POOL.slice();
+    var picked = [];
+    for (var k = 0; k < 3 && pool.length; k++) {
+      var idx = (hash + k * 7) % pool.length;
+      var tpl = pool.splice(idx, 1)[0];
+      picked.push({
+        id: tpl.id,
+        label: tpl.label,
+        goal: tpl.goal,
+        prog: 0,
+        gold: Math.round((80 + dd.depth * 24) * (tpl.goldMult / 14)),
+        shards: tpl.shards,
+        claimed: false
+      });
+    }
+    dd.bounties = { day: key, list: picked };
+    return dd.bounties;
+  }
+
+  function trackBounty(kind, amt) {
+    var b = ensureBounties();
+    var changed = false;
+    for (var i = 0; i < b.list.length; i++) {
+      var item = b.list[i];
+      if (item.id === kind && !item.claimed && item.prog < item.goal) {
+        item.prog = Math.min(item.goal, item.prog + (amt || 1));
+        changed = true;
+      }
+    }
+    if (changed && drawerOpen && drawerTab === "codex") renderDrawer();
+  }
+
+  function unclaimedBounties() {
+    var b = ensureBounties();
+    var c = 0;
+    for (var i = 0; i < b.list.length; i++) {
+      if (!b.list[i].claimed && b.list[i].prog >= b.list[i].goal) c++;
+    }
+    return c;
+  }
+
+  function recordBestiaryKill(dead) {
+    if (!dead || !dead.name) return;
+    if (!dd.bestiary || typeof dd.bestiary !== "object") dd.bestiary = { bosses: {}, enemies: {} };
+    if (!dd.bestiary.bosses) dd.bestiary.bosses = {};
+    if (!dd.bestiary.enemies) dd.bestiary.enemies = {};
+    var bucket = dead.boss ? dd.bestiary.bosses : dd.bestiary.enemies;
+    bucket[dead.name] = (bucket[dead.name] || 0) + 1;
+  }
+
+  function completedBestiaryActs() {
+    var bosses = (dd.bestiary && dd.bestiary.bosses) || {};
+    var byAct = {};
+    for (var i = 0; i < D.BIOMES.length; i++) {
+      var bm = D.BIOMES[i];
+      var a = bm.act || 1;
+      if (!byAct[a]) byAct[a] = { total: 0, slain: 0 };
+      byAct[a].total++;
+      if (bm.boss && bosses[bm.boss.name] > 0) byAct[a].slain++;
+    }
+    var done = 0;
+    var ks = Object.keys(byAct);
+    for (var k = 0; k < ks.length; k++) {
+      if (byAct[ks[k]].total > 0 && byAct[ks[k]].slain >= byAct[ks[k]].total) done++;
+    }
+    return done;
+  }
+
+  function recordDps(src, dmg) {
+    if (!dmg || dmg <= 0) return;
+    var now = Date.now();
+    dpsEvents.push({ t: now, src: src || "hero", dmg: dmg });
+    if (dpsEvents.length > 420) dpsEvents.splice(0, dpsEvents.length - 360);
+  }
+
+  function renderDpsPanel() {
+    if (!dpsEl || !dpsOpen) return;
+    var now = Date.now();
+    var cutoff = now - 15000;
+    while (dpsEvents.length && dpsEvents[0].t < cutoff) dpsEvents.shift();
+    var sums = { hero: 0, comp: 0, synergy: 0, set: 0 };
+    var minT = now;
+    for (var i = 0; i < dpsEvents.length; i++) {
+      var ev = dpsEvents[i];
+      sums[ev.src] = (sums[ev.src] || 0) + ev.dmg;
+      if (ev.t < minT) minT = ev.t;
+    }
+    var spanSec = Math.max(1, (now - minT) / 1000);
+    var total = sums.hero + sums.comp + sums.synergy + sums.set;
+    var rows = [
+      { key: "hero", label: "HERO", col: "#f5d07a" },
+      { key: "comp", label: "PARTY", col: "#38bdf8" },
+      { key: "synergy", label: "SYNERGY", col: "#c084fc" },
+      { key: "set", label: "SETS", col: "#34d399" }
+    ];
+    var html =
+      '<div class="dd-dps-head">' +
+        '<span>⚔ ' + fmtNum(total / spanSec) + ' DPS</span>' +
+        '<button class="dd-dps-rst" data-dps="reset" title="Reset DPS Meter">↺</button>' +
+      '</div>';
+    for (var r = 0; r < rows.length; r++) {
+      var rw = rows[r];
+      var val = sums[rw.key] || 0;
+      var pct = total > 0 ? Math.round((val / total) * 100) : 0;
+      html +=
+        '<div class="dd-dps-row">' +
+          '<span class="dd-dps-lbl">' + rw.label + '</span>' +
+          '<div class="dd-dps-bar"><div class="dd-dps-fill" style="width:' + pct + '%;background:' + rw.col + '"></div></div>' +
+          '<span class="dd-dps-val">' + fmtNum(val / spanSec) + ' (' + pct + '%)</span>' +
+        '</div>';
+    }
+    dpsEl.innerHTML = html;
+    var rst = dpsEl.querySelector("[data-dps='reset']");
+    if (rst) {
+      rst.addEventListener("click", function (e) {
+        e.stopPropagation();
+        dpsEvents = [];
+        renderDpsPanel();
+      });
+    }
+  }
 
   var hero = {
     x: 288, y: 446, hp: 160, maxHp: 160, barrier: 0, atkCd: 0,
@@ -527,11 +684,12 @@
     var tP = itemEffPower(dd.gear.trinket);
     var bP = itemEffPower(dd.gear.banner);
 
+    var codexAtkMult = 1 + completedBestiaryActs() * 0.02;
     var maxHp = Math.round((130 + dd.lvl * 22 + aP * 4.2 + bP * 1.6) * cls.bonusHp);
-    var atk = Math.round((12 + dd.lvl * 3.4 + wP * 1.15 + tP * 0.65 + bP * 0.45) * cls.bonusAtk * (stance.atkMult || 1.0));
+    var atk = Math.round((12 + dd.lvl * 3.4 + wP * 1.15 + tP * 0.65 + bP * 0.45) * cls.bonusAtk * (stance.atkMult || 1.0) * codexAtkMult);
     if (hasTrait("bloodforge") && hero.hp < hero.maxHp * 0.5) atk = Math.round(atk * 1.30);
-    var crit = Math.min(0.80, 0.12 + cls.bonusCrit + (stance.critAdd || 0) + (flags.coding_overclock ? 0.10 : 0));
-    var spd = cls.bonusSpd * (hasTrait("chrono_shard") ? 1.15 : 1.0) * (flags.gpu_overdrive ? 1.15 : 1.0);
+    var crit = Math.min(0.80, 0.12 + cls.bonusCrit + (stance.critAdd || 0) + (flags.coding_overclock ? 0.10 : 0) + (flags.solar_noon ? 0.15 : 0));
+    var spd = cls.bonusSpd * (hasTrait("chrono_shard") ? 1.15 : 1.0) * (flags.gpu_overdrive ? 1.15 : 1.0) * (flags.golden_hour ? 1.10 : 1.0);
     var lifesteal = cls.id === "ashen_vow" ? 0.12 : 0.0;
     return { maxHp: maxHp, atk: atk, crit: crit, spd: spd, lifesteal: lifesteal };
   }
@@ -687,6 +845,7 @@
     beams.push({ x: x, y: y, col: rolledSetId ? actSet.col : rar.col, label: beamLbl, ttl: isBoss ? 4.2 : 2.8, tall: rIdx >= 2 || !!rolledSetId });
 
     addSatchelItem(item);
+    sfx("loot", rIdx);
     if (isBoss || rolledSetId) {
       pushPop(x, y - 56, (rolledSetId ? ("✦ " + actSet.short + ": ") : "") + tr.name.toUpperCase(), rolledSetId ? actSet.col : rar.col, 1.9, true);
     }
@@ -700,6 +859,8 @@
     var burst = st.atk * 2.1 * synMult;
     en.chillT = 0;
     en.burnT = 0;
+    sfx("shatter");
+    trackBounty("synergies", 1);
     addShake(4.2, 0.18);
     hitStopT = Math.max(hitStopT, 0.045);
     fx.push({ kind: "burst", x: en.x, y: ey - en.sz, col: "#38bdf8", ttl: 0.42 });
@@ -708,7 +869,7 @@
     pushPop(en.x, ey - en.sz * 2.3 - 20, "❄🔥 THERMAL SHATTER!", "#38bdf8", 1.5, true);
     for (var i = 0; i < enemies.length; i++) {
       if (Math.abs(enemies[i].x - en.x) < 220) {
-        damageEnemy(enemies[i], burst, true, "#38bdf8", floorY, { pierce: true, noSyn: true });
+        damageEnemy(enemies[i], burst, true, "#38bdf8", floorY, { pierce: true, noSyn: true, src: "synergy" });
       }
     }
     // Wilds Warden (4pc): Thermal Shatter launches 3 Frost-Fire shards!
@@ -720,7 +881,7 @@
         spawnProj({
           kind: "arrow", fromEnemy: false, x: hero.x + 20, y: hero.y - 48 + (ws - 1) * 10,
           vx: wv.vx, vy: wv.vy, dmg: st.atk * 0.95, col: ws === 1 ? "#ff5733" : "#38bdf8",
-          crit: true, chill: 4.0 * statusMult(), pierce: true, noUlt: true, ttl: 1.4
+          crit: true, chill: 4.0 * statusMult(), pierce: true, noUlt: true, src: "set", ttl: 1.4
         });
       }
     }
@@ -781,6 +942,7 @@
       en.stunT = Math.max(en.stunT, 1.4);
       en.shredT = Math.max(en.shredT || 0, 5.0);
       dmg *= 1.35;
+      sfx("shatter");
       pushPop(en.x, ey - en.sz * 2.3 - 26, "SHIELD SHATTER!", "#fb923c", 1.35, true);
       spawnSparks(en.x, ey - en.sz, "#fb923c", 9, 1);
       addShake(3.2, 0.16);
@@ -788,6 +950,8 @@
     }
 
     en.hp -= dmg;
+    recordDps(opts.src || "hero", dmg);
+    if (!opts.noSfx) sfx(isCrit ? "crit" : "hit");
     en.hurtT = 0.16;
     // Fallen Sovereign (2pc): Hitting Cursed foes grants +10% Lifesteal
     if (en.curseT > 0 && hasSetBonus("fallen_sovereign", 2) && !opts.noSyn) {
@@ -821,17 +985,20 @@
   function handleKills(cw, floorY) {
     var flags = (host && host.getLife().flags) || {};
     var biome = activeBiome();
-    var lootMult = flags.blood_moon ? 2 : 1;
+    var codexGoldMult = 1 + completedBestiaryActs() * 0.05;
+    var lootMult = (flags.blood_moon ? 2 : 1) * (flags.golden_hour ? 1.25 : 1) * codexGoldMult;
 
     for (var i = enemies.length - 1; i >= 0; i--) {
       if (enemies[i].hp <= 0) {
         var dead = enemies.splice(i, 1)[0];
+        recordBestiaryKill(dead);
+        trackBounty("kills", 1);
         var dy = dead.y || floorY;
         var g = Math.round((dead.boss ? 110 : 18) * (1 + dd.depth * 0.5) * lootMult);
         var xp = Math.round((dead.boss ? 120 : 22) * (1 + dd.depth * 0.35));
         dd.gold += g; dd.xp += xp;
         if (dead.boss) {
-          var bossShards = (8 + (hasTrait("gilded_compass") ? 2 : 0)) * (dd.eliteNext ? 2 : 1);
+          var bossShards = Math.round((8 + (hasTrait("gilded_compass") ? 2 : 0)) * (dd.eliteNext ? 2 : 1) * (flags.weekend_raid ? 1.5 : 1));
           dd.shards += bossShards;
         }
 
@@ -848,12 +1015,13 @@
         // Fallen Sovereign (4pc): Cursed kills reset Hero swing CD & erupt in Shadowfire!
         if (dead.curseT > 0 && hasSetBonus("fallen_sovereign", 4)) {
           hero.atkCd = 0;
+          sfx("nova");
           fx.push({ kind: "burst", x: dead.x, y: dy - dead.sz, col: "#c084fc", ttl: 0.45 });
           pushPop(dead.x, dy - 94, "☠ SOVEREIGN REAP!", "#c084fc", 1.35, true);
           for (var sr = 0; sr < enemies.length; sr++) {
             if (Math.abs(enemies[sr].x - dead.x) < 220) {
               enemies[sr].curseT = Math.max(enemies[sr].curseT || 0, 5.0);
-              damageEnemy(enemies[sr], heroStats().atk * 1.4, true, "#c084fc", floorY, { pierce: true, noSyn: true });
+              damageEnemy(enemies[sr], heroStats().atk * 1.4, true, "#c084fc", floorY, { pierce: true, noSyn: true, src: "set" });
             }
           }
         }
@@ -867,6 +1035,9 @@
         }
         if (dead.boss) {
           dd.bosses++;
+          sfx("bossKill");
+          trackBounty("bosses", 1);
+          if (dd.eliteNext) trackBounty("elite", 1);
           dd.farmingGate = false;
           dd.lastWipeHint = "";
           var actM = null;
@@ -892,6 +1063,7 @@
         while (dd.xp >= needXp) {
           dd.xp -= needXp; dd.lvl++;
           hero.hp = heroStats().maxHp;
+          sfx("levelUp");
           pushPop(hero.x, floorY - 96, "LEVEL UP · LV." + dd.lvl, "#34d399", 2.0, true);
           needXp = dd.lvl * 85;
         }
@@ -972,10 +1144,12 @@
         attacker.stunT = Math.max(attacker.stunT || 0, 0.75);
       }
       if (blocked > 0 && (dd.heroClass === "sunblade" || hasTrait("thorns"))) {
+        sfx("nova");
+        trackBounty("synergies", 1);
         fx.push({ kind: "wave", x: hero.x + 26, y: floorY - 30, col: "#fde047", ttl: 0.38 });
         pushPop(hero.x + 12, floorY - 105, "🛡 AEGIS COUNTER!", "#fde047", 1.25, false);
         for (var c = 0; c < enemies.length; c++) {
-          damageEnemy(enemies[c], heroStats().atk * 1.15 * synMult * wardMult(), true, "#fde047", floorY, { pierce: true });
+          damageEnemy(enemies[c], heroStats().atk * 1.15 * synMult * wardMult(), true, "#fde047", floorY, { pierce: true, src: "synergy" });
         }
       }
     }
@@ -987,7 +1161,10 @@
     if (dmg > 0) {
       hero.hp -= dmg;
       hero.hurtT = isSlam ? 0.28 : 0.18;
-      if (isSlam) hitStopT = Math.max(hitStopT, 0.048);
+      if (isSlam) {
+        hitStopT = Math.max(hitStopT, 0.048);
+        sfx("slamHit");
+      }
       hero.ult = Math.min(100, hero.ult + (isSlam ? 18 : 8));
       spawnSparks(hero.x + 8, floorY - 34, "#dc2626", isSlam ? 10 : 4, -1);
       pushPop(hero.x - 10, floorY - 82, (isSlam ? "SLAM -" : "-") + Math.round(dmg), "#ff453a", isSlam ? 1.25 : 0.75, !!isSlam);
@@ -997,6 +1174,7 @@
 
     // Deepforge Iron (4pc): Absorbing/surviving a Boss Slam unleashes a Molten Quake 2s stun!
     if (isSlam && hero.hp > 0 && hasSetBonus("deepforge_iron", 4)) {
+      sfx("nova");
       addShake(6.0, 0.28);
       hitStopT = Math.max(hitStopT, 0.048);
       fx.push({ kind: "meteor", x: hero.x + 70, y: floorY - 10, ttl: 0.45 });
@@ -1004,7 +1182,7 @@
       for (var mq = 0; mq < enemies.length; mq++) {
         enemies[mq].stunT = Math.max(enemies[mq].stunT || 0, 2.0);
         enemies[mq].burnT = Math.max(enemies[mq].burnT || 0, 5.0 * statusMult());
-        damageEnemy(enemies[mq], heroStats().atk * 1.8, true, "#fb923c", floorY, { pierce: true, noSyn: true });
+        damageEnemy(enemies[mq], heroStats().atk * 1.8, true, "#fb923c", floorY, { pierce: true, noSyn: true, src: "set" });
       }
     }
 
@@ -1070,12 +1248,13 @@
     }
     // Sunspire Regalia (2pc): Every 3rd Combo Finisher erupts in a golden Solar Nova!
     if (hasSetBonus("sunspire_regalia", 2) && (hero.finisherCount % 3 === 0)) {
+      sfx("nova");
       var nx = tgt.x - 16, ny = ty - 42;
       fx.push({ kind: "wave", x: nx, y: ny, col: "#fde047", ttl: 0.46 });
       fx.push({ kind: "burst", x: nx, y: ny, col: "#fde047", ttl: 0.42 });
       pushPop(nx, ny - 70, "✦ SOLAR NOVA!", "#fde047", 1.45, true);
       for (var sn = 0; sn < enemies.length; sn++) {
-        damageEnemy(enemies[sn], st.atk * 1.9, true, "#fde047", floorY, { pierce: true, noSyn: true });
+        damageEnemy(enemies[sn], st.atk * 1.9, true, "#fde047", floorY, { pierce: true, noSyn: true, src: "set" });
       }
     }
   }
@@ -1084,6 +1263,8 @@
     if (!enemies.length) return;
     var tgt = enemies[0];
     hero.ult = 0;
+    sfx("nova");
+    trackBounty("ults", 1);
     hero.dashX = cls.id === "grovewarden" ? -10 : 38;
     hero.dashY = cls.id === "grovewarden" ? 0 : ((tgt.y || floorY) - hero.y) * 0.16;
     hero.swingDur = 0.42;
@@ -1150,7 +1331,7 @@
       spawnProj({
         kind: "keg", fromEnemy: false, x: ax + 14, y: ay - 36, ty: ty - 10,
         vx: kvx, vy: kvy, dmg: st.atk * 0.95, col: "#fb923c",
-        burn: 6.0 * statusMult(), shred: 6.0, pierce: true, noUlt: true, ttl: 1.8
+        burn: 6.0 * statusMult(), shred: 6.0, pierce: true, noUlt: true, src: "comp", ttl: 1.8
       });
     } else if (comp.id === "frostbow") {
       for (var r = 0; r < 2; r++) {
@@ -1159,7 +1340,7 @@
         spawnProj({
           kind: "arrow", fromEnemy: false, x: ax + 10, y: ay - 38 + r * 8,
           vx: rv.vx, vy: rv.vy, dmg: st.atk * 0.58, col: "#38bdf8", crit: r === 0,
-          chill: 5.5 * statusMult(), freezeSwarmer: true, pierce: true, noUlt: true, ttl: 1.5
+          chill: 5.5 * statusMult(), freezeSwarmer: true, pierce: true, noUlt: true, src: "comp", ttl: 1.5
         });
       }
     } else {
@@ -1169,7 +1350,7 @@
       spawnProj({
         kind: "soul", fromEnemy: false, x: ax + 10, y: ay - 40, ty: ty - 40,
         vx: vv.vx, vy: vv.vy, dmg: st.atk * 0.85, col: "#c084fc", crit: false,
-        curse: 7.0, pierce: true, noUlt: true, ttl: 1.6
+        curse: 7.0, pierce: true, noUlt: true, src: "comp", ttl: 1.6
       });
     }
   }
@@ -1217,6 +1398,7 @@
       for (var si0 = 0; si0 < list.length; si0++) if (list[si0].id === dd.stance) curI = si0;
       var nxt = list[(curI + 1) % list.length];
       dd.stance = nxt.id;
+      sfx("click");
       pushPop(hero.x, hero.y - 128, nxt.ico + " STANCE: " + nxt.name + "!", nxt.col, 1.5, true);
       persist();
       updateHud();
@@ -1249,6 +1431,30 @@
     if (scoutOpen) renderScout();
   }
 
+  function applyAutoCounter() {
+    var info = getBossCounterInfo();
+    var bt = info.bt;
+    var swapped = [];
+    if (bt && bt.counterComps && bt.counterComps.length) {
+      var want = bt.counterComps[0];
+      if (!hasCompanion(want)) {
+        if (dd.companions.length >= 2) dd.companions.shift();
+        dd.companions.push(want);
+        swapped.push(getCompanion(want).shortName);
+      }
+    }
+    if (info.biome && info.biome.boss && info.biome.boss.trait === "berserker" && dd.stance === "fury") {
+      dd.stance = "bastion";
+      swapped.push("BASTION");
+    }
+    sfx("click");
+    pushPop(480, 175, swapped.length ? ("⚡ AUTO-COUNTER: " + swapped.join(" + ")) : "✓ ALREADY COUNTERED!", "#34d399", 2.0, true);
+    persist();
+    updateHud();
+    renderScout();
+    if (drawerOpen && drawerTab === "party") renderDrawer();
+  }
+
   function renderScout() {
     if (!scoutEl || !scoutOpen) return;
     var info = getBossCounterInfo();
@@ -1271,12 +1477,17 @@
           '<div class="dd-scout-foot">' +
             statusHtml +
             '<div class="dd-scout-btns">' +
+              '<button class="dd-act-btn gold" data-sc="autocounter">⚡ AUTO-COUNTER</button>' +
               '<button class="dd-act-btn" data-sc="party">OPEN PARTY</button>' +
               '<button class="dd-act-btn ghost" data-sc="close">✕</button>' +
             '</div>' +
           '</div>' +
         '</div>' +
       '</div>';
+    scoutEl.querySelector("[data-sc='autocounter']").addEventListener("click", function (e) {
+      e.stopPropagation();
+      applyAutoCounter();
+    });
     scoutEl.querySelector("[data-sc='party']").addEventListener("click", function (e) {
       e.stopPropagation();
       toggleScout(false);
@@ -1566,6 +1777,8 @@
             dd.shards -= tCost;
             curIt.temper = (curIt.temper || 0) + 1;
             hero.hp = heroStats().maxHp;
+            sfx("click");
+            trackBounty("forge", 1);
             persist(); renderDrawer(); updateHud();
           });
         }
@@ -1582,6 +1795,8 @@
             var parts = (curIt.name || "").split(" ");
             var noun = parts.length > 1 ? parts[parts.length - 1] : (D.SLOT_NOUNS[curIt.slot][0] || "Relic");
             curIt.name = picked.name.split(" ")[0] + " " + noun;
+            sfx("click");
+            trackBounty("forge", 1);
             persist(); renderDrawer(); updateHud();
           });
         }
@@ -1634,6 +1849,52 @@
         persist(); renderDrawer(); updateHud();
       });
       pWrap.appendChild(sStrip);
+
+      // 2b. Saved Party Loadouts (3 1-tap presets for Hero + Companions + Stance)
+      if (!Array.isArray(dd.loadouts) || dd.loadouts.length < 3) dd.loadouts = [null, null, null];
+      var lStrip = document.createElement("div");
+      lStrip.className = "dd-loadout-strip";
+      var roman = ["I", "II", "III"];
+      for (var li = 0; li < 3; li++) {
+        (function (slotIdx) {
+          var lo = dd.loadouts[slotIdx];
+          var cell = document.createElement("div");
+          cell.className = "dd-loadout-cell" + (lo ? " saved" : "");
+          var lbl = lo
+            ? (getHeroClass(lo.heroClass).name.slice(0, 6) + " · " + (lo.companions || []).map(function (c) { return getCompanion(c).shortName; }).join("+") + " · " + String(lo.stance || "fury").slice(0, 3).toUpperCase())
+            : ("LOADOUT " + roman[slotIdx] + " (EMPTY)");
+          cell.innerHTML =
+            '<button class="dd-lo-apply" type="button" title="' + (lo ? "Load Preset " + roman[slotIdx] : "Save current setup first") + '">' +
+              '<b>PRESET ' + roman[slotIdx] + '</b><span>' + host.escapeHtml(lbl) + '</span>' +
+            '</button>' +
+            '<button class="dd-lo-save" type="button" title="Save current Hero, Companions & Stance">💾</button>';
+          cell.querySelector(".dd-lo-apply").addEventListener("click", function (e) {
+            e.stopPropagation();
+            var cur = dd.loadouts[slotIdx];
+            if (!cur) return;
+            dd.heroClass = cur.heroClass || dd.heroClass;
+            dd.companions = Array.isArray(cur.companions) && cur.companions.length ? cur.companions.slice(0, 2) : dd.companions;
+            dd.stance = cur.stance || dd.stance;
+            hero.hp = heroStats().maxHp;
+            sfx("click");
+            pushPop(480, 175, "✦ LOADED PRESET " + roman[slotIdx] + "!", "#fde047", 1.8, true);
+            persist(); renderDrawer(); updateHud();
+          });
+          cell.querySelector(".dd-lo-save").addEventListener("click", function (e) {
+            e.stopPropagation();
+            dd.loadouts[slotIdx] = {
+              heroClass: dd.heroClass,
+              companions: dd.companions.slice(0, 2),
+              stance: dd.stance
+            };
+            sfx("click");
+            pushPop(480, 175, "💾 SAVED PRESET " + roman[slotIdx] + "!", "#34d399", 1.6, true);
+            persist(); renderDrawer();
+          });
+          lStrip.appendChild(cell);
+        })(li);
+      }
+      pWrap.appendChild(lStrip);
 
       // 3. Circular Illustrated Companion Medallions (Tap any 2 to slot!)
       var cRow = document.createElement("div");
@@ -1738,6 +1999,118 @@
       }
       vWrap.appendChild(tRow);
       body.appendChild(vWrap);
+    } else if (drawerTab === "codex") {
+      // CODEX: Daily Bounties + Act I–V Bestiary (50 Gatekeepers + Biome Monsters)
+      var cWrap = document.createElement("div");
+      cWrap.className = "dd-codex-wrap";
+
+      var bData = ensureBounties();
+      var bHead = document.createElement("div");
+      bHead.className = "dd-codex-head";
+      bHead.innerHTML = '<b>⚔ DAILY BOUNTIES</b><span>' + host.escapeHtml(bData.day) + ' · Resets at local midnight</span>';
+      cWrap.appendChild(bHead);
+
+      var bRow = document.createElement("div");
+      bRow.className = "dd-bounty-row";
+      for (var bi0 = 0; bi0 < bData.list.length; bi0++) {
+        (function (bItem) {
+          var done = bItem.prog >= bItem.goal;
+          var pct = Math.min(100, Math.round((bItem.prog / Math.max(1, bItem.goal)) * 100));
+          var card = document.createElement("div");
+          card.className = "dd-bounty-card" + (bItem.claimed ? " claimed" : (done ? " ready" : ""));
+          card.innerHTML =
+            '<div class="dd-bounty-lbl">' + host.escapeHtml(bItem.label) + '</div>' +
+            '<div class="dd-bounty-bar"><div class="dd-bounty-fill" style="width:' + pct + '%"></div></div>' +
+            '<div class="dd-bounty-foot">' +
+              '<span>' + bItem.prog + '/' + bItem.goal + ' · ' + bItem.gold + 'G + ' + bItem.shards + '✦</span>' +
+              (bItem.claimed
+                ? '<span class="dd-bounty-done">✓ CLAIMED</span>'
+                : (done
+                  ? '<button class="dd-act-btn gold dd-bounty-claim" type="button">CLAIM</button>'
+                  : '<span class="dd-bounty-wip">IN PROGRESS</span>')) +
+            '</div>';
+          var clBtn = card.querySelector(".dd-bounty-claim");
+          if (clBtn) {
+            clBtn.addEventListener("click", function (e) {
+              e.stopPropagation();
+              if (bItem.claimed || bItem.prog < bItem.goal) return;
+              bItem.claimed = true;
+              dd.gold += bItem.gold;
+              dd.shards += bItem.shards;
+              sfx("bounty");
+              pushPop(480, 170, "✦ BOUNTY CLAIMED: +" + bItem.gold + "G · +" + bItem.shards + " SHARDS!", "#fde047", 2.4, true);
+              persist(); renderDrawer(); updateHud();
+            });
+          }
+          bRow.appendChild(card);
+        })(bData.list[bi0]);
+      }
+      cWrap.appendChild(bRow);
+
+      var compActs = completedBestiaryActs();
+      var bossesMap = (dd.bestiary && dd.bestiary.bosses) || {};
+      var enemiesMap = (dd.bestiary && dd.bestiary.enemies) || {};
+      var totalBossesSlain = Object.keys(bossesMap).length;
+      var totalEnemiesSlain = Object.keys(enemiesMap).length;
+
+      var bestHead = document.createElement("div");
+      bestHead.className = "dd-codex-head";
+      bestHead.innerHTML =
+        '<b>📖 BESTIARY (' + totalBossesSlain + '/50 BOSSES · ' + totalEnemiesSlain + ' FOES)</b>' +
+        '<span style="color:#34d399">ACT BONUS: +' + (compActs * 2) + '% ATK · +' + (compActs * 5) + '% GOLD (' + compActs + '/5 ACTS)</span>';
+      cWrap.appendChild(bestHead);
+
+      var cActs = D.ACTS || [{ id: 1, name: "ACT I" }];
+      var cActBar = document.createElement("div");
+      cActBar.className = "dd-act-bar";
+      for (var cai = 0; cai < cActs.length; cai++) {
+        (function (ac) {
+          var ab = document.createElement("button");
+          ab.className = "dd-act-tab" + (codexAct === ac.id ? " active" : "");
+          ab.textContent = ac.name;
+          ab.addEventListener("click", function (e) {
+            e.stopPropagation();
+            codexAct = ac.id;
+            renderDrawer();
+          });
+          cActBar.appendChild(ab);
+        })(cActs[cai]);
+      }
+      cWrap.appendChild(cActBar);
+
+      var cGrid = document.createElement("div");
+      cGrid.className = "dd-bestiary-grid";
+      for (var cbi = 0; cbi < D.BIOMES.length; cbi++) {
+        var cbm = D.BIOMES[cbi];
+        if ((cbm.act || 1) !== codexAct) continue;
+        if (cbm.boss) {
+          var bCnt = bossesMap[cbm.boss.name] || 0;
+          var bTrait = D.BOSS_TRAITS[cbm.boss.trait] || D.BOSS_TRAITS.armored;
+          var bCard = document.createElement("div");
+          bCard.className = "dd-best-card boss" + (bCnt > 0 ? " seen" : " unseen");
+          bCard.innerHTML =
+            '<div class="dd-best-art"><img src="' + cbm.boss.sprite + '" alt="" /></div>' +
+            '<div class="dd-best-name">' + (bCnt > 0 ? host.escapeHtml(cbm.boss.name) : "??? (GATEKEEPER)") + '</div>' +
+            '<div class="dd-best-sub" style="color:' + bTrait.col + '">' + bTrait.ico + ' ' + bTrait.label + (bCnt > 0 ? (' · ×' + bCnt) : '') + '</div>';
+          cGrid.appendChild(bCard);
+        }
+        var bMons = cbm.monsters || {};
+        var mKeys = ["brute", "swarmer", "cultist"];
+        for (var mk = 0; mk < mKeys.length; mk++) {
+          var mon = bMons[mKeys[mk]];
+          if (!mon || !mon.name) continue;
+          var mCnt = enemiesMap[mon.name] || 0;
+          var mCard = document.createElement("div");
+          mCard.className = "dd-best-card" + (mCnt > 0 ? " seen" : " unseen");
+          mCard.innerHTML =
+            '<div class="dd-best-art"><img src="' + (mon.sprite || D.ENEMY_SPRITES[mKeys[mk]]) + '" alt="" /></div>' +
+            '<div class="dd-best-name">' + (mCnt > 0 ? host.escapeHtml(mon.name) : "???") + '</div>' +
+            '<div class="dd-best-sub">' + (mCnt > 0 ? ('SLAIN ×' + mCnt) : host.escapeHtml(cbm.name)) + '</div>';
+          cGrid.appendChild(mCard);
+        }
+      }
+      cWrap.appendChild(cGrid);
+      body.appendChild(cWrap);
     } else {
       // REALMS: Compact Crown Toggle + 2x4 Painted Biome Banners
       var rWrap = document.createElement("div");
@@ -1850,6 +2223,13 @@
       dd.equippedTransmog = d.equippedTransmog || null;
       dd.gear = d.gear;
       dd.satchel = Array.isArray(d.satchel) ? d.satchel.slice(0, 6) : [];
+      dd.combatSpeed = d.combatSpeed === 2 ? 2 : 1;
+      dd.loadouts = (Array.isArray(d.loadouts) && d.loadouts.length === 3) ? d.loadouts.slice(0, 3) : [null, null, null];
+      dd.bestiary = (d.bestiary && typeof d.bestiary === "object")
+        ? { bosses: d.bestiary.bosses || {}, enemies: d.bestiary.enemies || {} }
+        : { bosses: {}, enemies: {} };
+      dd.bounties = (d.bounties && typeof d.bounties === "object") ? d.bounties : { day: "", list: [] };
+      ensureBounties();
       if (d.legacyRelic) dd.legacyRelic = d.legacyRelic;
       if ((dd.ascension > 0 || dd.maxDepth >= 50) && dd.collection.mounts.length === 0) {
         unlockMount("hawkstrider");
@@ -1919,6 +2299,9 @@
     var runes = q(".dd-runes");
     var activeRunes = [];
     if (flags.blood_moon) activeRunes.push({ id: "blood", ico: "☽", cls: "blood", title: "BLOOD MOON (12 AM – 5 AM)", desc: "Late-night event active right now: 2x Gold, higher Trait Gear rarity, and +20% Boss HP." });
+    if (flags.solar_noon) activeRunes.push({ id: "solar", ico: "☀", cls: "active", title: "SOLAR ZENITH (11 AM – 2 PM)", desc: "Midday sun empowers your party: +15% Hero Crit Chance." });
+    if (flags.golden_hour) activeRunes.push({ id: "golden", ico: "🌅", cls: "active", title: "GOLDEN HOUR (5 PM – 8 PM)", desc: "Evening blaze boosts fortune & tempo: +25% Gold and +10% Hero Attack Speed." });
+    if (flags.weekend_raid) activeRunes.push({ id: "wknd", ico: "⚔", cls: "active", title: "WEEKEND CRUSADE (SAT–SUN)", desc: "Weekend bounty active: +50% Bonus Shards from every Gatekeeper Boss." });
     if (flags.coding_overclock) activeRunes.push({ id: "code", ico: "✦", cls: "active", title: "TECHNOMANCER FOCUS", desc: "IDE/Coding detected on Hyperion: +10% Hero Crit Chance." });
     if (flags.gpu_overdrive) activeRunes.push({ id: "gpu", ico: "⚔", cls: "active", title: "COMBAT FOCUS", desc: "Active game detected on Hyperion: +15% Hero Attack Speed." });
     if (flags.discord_party) activeRunes.push({ id: "disc", ico: "🛡", cls: "active", title: "SQUAD VOICE ACTIVE", desc: "Active Discord voice session detected on Hyperion." });
@@ -1967,9 +2350,16 @@
     q(".dd-orb-ult-txt").textContent = Math.round(ultPct) + "%";
 
     // Bottom Stone Bar Slots: Camp, Live 3-Way Stance, Boss Scout, Realms!
+    var readyBounties = unclaimedBounties();
     var pip = q(".dd-loot-pip");
-    pip.textContent = "+" + unseenLoot;
-    pip.classList.toggle("hidden", unseenLoot <= 0);
+    var totalPip = unseenLoot + readyBounties;
+    pip.textContent = "+" + totalPip;
+    pip.classList.toggle("hidden", totalPip <= 0);
+    if (drawerEl) {
+      var codexBtn = drawerEl.querySelector("[data-tab='codex']");
+      if (codexBtn) codexBtn.textContent = readyBounties > 0 ? ("CODEX (" + readyBounties + ")") : "CODEX";
+    }
+    renderDpsPanel();
 
     var bSt = q("[data-act='stance']"), bSc = q("[data-act='scout']"), bBio = q("[data-act='biomes']");
     var stObj = getStance();
@@ -2006,6 +2396,7 @@
         '<div class="dd-runes" data-key=""></div>' +
       '</div>' +
       '<div class="dd-tooltip hidden"></div>' +
+      '<div class="dd-dps-panel hidden"></div>' +
       '<div class="dd-scout-wrap hidden"></div>' +
       '<div class="dd-cross-wrap hidden"></div>' +
       '<div class="dd-gate-bar hidden">' +
@@ -2028,6 +2419,7 @@
     gateEl = hudEl.querySelector(".dd-gate-bar");
     scoutEl = hudEl.querySelector(".dd-scout-wrap");
     crossEl = hudEl.querySelector(".dd-cross-wrap");
+    dpsEl = hudEl.querySelector(".dd-dps-panel");
 
     var btns = hudEl.querySelectorAll("[data-act]");
     for (var i = 0; i < btns.length; i++) {
@@ -2044,6 +2436,7 @@
           '<button class="dd-dtab active" data-tab="armory">ARMORY</button>' +
           '<button class="dd-dtab" data-tab="party">PARTY</button>' +
           '<button class="dd-dtab" data-tab="vault">VAULT</button>' +
+          '<button class="dd-dtab" data-tab="codex">CODEX</button>' +
           '<button class="dd-dtab" data-tab="chronicle">REALMS</button>' +
         '</div>' +
         '<button class="dd-close-x dd-drawer-close" aria-label="Close">✕</button>' +
@@ -2381,6 +2774,21 @@
     forceSave: function () {
       if (loaded) persist();
     },
+    getSpeed: function () {
+      return dd.combatSpeed === 2 ? 2 : 1;
+    },
+    toggleSpeed: function () {
+      dd.combatSpeed = dd.combatSpeed === 2 ? 1 : 2;
+      pushPop(480, 150, dd.combatSpeed === 2 ? "⏩ COMBAT SPEED: 2x" : "▶ COMBAT SPEED: 1x", "#fde047", 1.4, true);
+      persist();
+      return dd.combatSpeed;
+    },
+    toggleDps: function () {
+      dpsOpen = !dpsOpen;
+      if (dpsEl) dpsEl.classList.toggle("hidden", !dpsOpen);
+      if (dpsOpen) renderDpsPanel();
+      return dpsOpen;
+    },
     getSnapshot: function () {
       var bm = activeBiome();
       var cls = getHeroClass(dd.heroClass);
@@ -2451,8 +2859,8 @@
         if (crossroads.ttl <= 0) pickCrossroads("boon");
       }
 
-      // Cozy calm pacing: no jarring hit-stop freezes
-      var simDt = dt;
+      // Cozy calm pacing: no jarring hit-stop freezes (supports 1x / 2x toggle)
+      var simDt = dt * (dd.combatSpeed === 2 ? 2.0 : 1.0);
       hitStopT = 0;
 
       if (hero.swingT > 0) hero.swingT = Math.max(0, hero.swingT - simDt);
@@ -2673,7 +3081,10 @@
               }
             } else {
               foe.chargeCd -= simDt;
-              if (foe.chargeCd <= 0) foe.chargeT = 0.01;
+              if (foe.chargeCd <= 0) {
+                foe.chargeT = 0.01;
+                sfx("slamWarn");
+              }
             }
           }
 
@@ -2731,7 +3142,7 @@
               if (Math.abs(enemies[ki].x - pr.x) < 160) {
                 enemies[ki].burnT = Math.max(enemies[ki].burnT || 0, pr.burn || 6.0);
                 enemies[ki].shredT = Math.max(enemies[ki].shredT || 0, pr.shred || 6.0);
-                damageEnemy(enemies[ki], pr.dmg, false, "#fb923c", floorY, { pierce: true, noUlt: true });
+                damageEnemy(enemies[ki], pr.dmg, false, "#fb923c", floorY, { pierce: true, noUlt: true, src: pr.src || "comp" });
               }
             }
             handleKills(cw, floorY);
@@ -2763,7 +3174,7 @@
               if (pr.freezeSwarmer && trg.arch === "swarmer") trg.stunT = Math.max(trg.stunT || 0, 1.5);
               if (pr.curse) trg.curseT = Math.max(trg.curseT || 0, pr.curse);
               if (pr.leech) hero.hp = Math.min(hero.maxHp, hero.hp + pr.dmg * pr.leech);
-              damageEnemy(trg, pr.dmg, !!pr.crit, pr.col, floorY, { pierce: !!pr.pierce, noUlt: !!pr.noUlt });
+              damageEnemy(trg, pr.dmg, !!pr.crit, pr.col, floorY, { pierce: !!pr.pierce, noUlt: !!pr.noUlt, src: pr.src || "hero" });
               handleKills(cw, floorY);
               hitDone = true;
               break;

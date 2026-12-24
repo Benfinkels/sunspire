@@ -2,7 +2,7 @@
    - Cache-first for immutable painted .webp art & icons (fast loads + offline play).
    - Network-first for HTML/CSS/JS/manifest so balance updates roll out automatically. */
 const ART_CACHE = "sunspire-art-v1";
-const APP_CACHE = "sunspire-app-v1";
+const APP_CACHE = "sunspire-app-v2";
 const CORE_FILES = [
   "./",
   "./index.html",
@@ -10,6 +10,8 @@ const CORE_FILES = [
   "./sunspire_core.css",
   "./host.js",
   "./manifest.json",
+  "./games/sfx.js",
+  "./games/qrcode.js",
   "./games/dungeon_atlas.js",
   "./games/dungeon_data.js",
   "./games/desk_dungeon.js",
