@@ -10,6 +10,7 @@
   var APP_VERSION = "0.1.0";
   var SAVE_KEY = "sunspire_save_v3";
   var CODE_PREFIX = "SUNSPIRE1:";
+  var CODE_PREFIX_Z = "SUNSPIRE2:";
 
   var canvas = null;
   var ctx = null;
@@ -69,6 +70,21 @@
     });
   }
 
+  function bytesToB64Url(bytes) {
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function b64UrlToBytes(str) {
+    var b64 = str.replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    var bin = atob(b64);
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
   function encodeSaveCode(obj) {
     var json = JSON.stringify(obj);
     var bytes = new TextEncoder().encode(json);
@@ -77,19 +93,62 @@
     return CODE_PREFIX + btoa(bin);
   }
 
-  function decodeSaveCode(code) {
-    var trimmed = String(code || "").trim();
-    if (trimmed.indexOf(CODE_PREFIX) !== 0) {
-      throw new Error("Save code must start with " + CODE_PREFIX);
+  function compressSaveCode(obj) {
+    var rawBytes = new TextEncoder().encode(JSON.stringify(obj));
+    if (typeof CompressionStream !== "function") {
+      return Promise.resolve(encodeSaveCode(obj));
     }
-    var bin = atob(trimmed.slice(CODE_PREFIX.length));
-    var bytes = new Uint8Array(bin.length);
-    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    var obj = JSON.parse(new TextDecoder().decode(bytes));
+    var cs = new CompressionStream("deflate-raw");
+    var w = cs.writable.getWriter();
+    w.write(rawBytes);
+    w.close();
+    return new Response(cs.readable).arrayBuffer().then(function (buf) {
+      return CODE_PREFIX_Z + bytesToB64Url(new Uint8Array(buf));
+    });
+  }
+
+  function validateSaveObj(obj) {
     if (!obj || obj.v !== 3 || !obj.gear || !obj.gear.weapon) {
       throw new Error("Not a valid Sunspire save payload");
     }
     return obj;
+  }
+
+  function decodeSaveCode(code) {
+    var trimmed = String(code || "").trim();
+    if (trimmed.indexOf(CODE_PREFIX) !== 0) {
+      throw new Error("Save code must start with " + CODE_PREFIX + " or " + CODE_PREFIX_Z);
+    }
+    var bin = atob(trimmed.slice(CODE_PREFIX.length));
+    var bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return validateSaveObj(JSON.parse(new TextDecoder().decode(bytes)));
+  }
+
+  function decodeSaveCodeAsync(code) {
+    var trimmed = String(code || "").trim();
+    if (trimmed.indexOf(CODE_PREFIX_Z) === 0) {
+      if (typeof DecompressionStream !== "function") {
+        return Promise.reject(new Error("Browser does not support compressed save codes"));
+      }
+      try {
+        var bytes = b64UrlToBytes(trimmed.slice(CODE_PREFIX_Z.length));
+        var ds = new DecompressionStream("deflate-raw");
+        var w = ds.writable.getWriter();
+        w.write(bytes);
+        w.close();
+        return new Response(ds.readable).text().then(function (txt) {
+          return validateSaveObj(JSON.parse(txt));
+        });
+      } catch (err) {
+        return Promise.reject(err);
+      }
+    }
+    try {
+      return Promise.resolve(decodeSaveCode(trimmed));
+    } catch (err) {
+      return Promise.reject(err);
+    }
   }
 
   function readLocalSave() {
@@ -353,35 +412,46 @@
           setStatus(saveMsg, "No save found yet.", true);
           return;
         }
-        try {
-          var code = encodeSaveCode(saved);
+        var baseUrl = (window.location.origin && window.location.origin !== "null")
+          ? (window.location.origin + window.location.pathname)
+          : "https://benfinkels.github.io/sunspire/";
+        compressSaveCode(saved).then(function (code) {
           saveBox.value = code;
-          var baseUrl = (window.location.origin && window.location.origin !== "null")
-            ? (window.location.origin + window.location.pathname)
-            : "https://benfinkels.github.io/sunspire/";
           var qrPayload = baseUrl + "#save=" + encodeURIComponent(code);
-          // Fall back to raw code if URL wrapper exceeds QR capacity
-          if (qrPayload.length > 2600) qrPayload = code;
-          window.SUNSPIRE_QR.renderToCanvas(qrCanvas, qrPayload, 210);
+          if (qrPayload.length <= 2900) return { payload: qrPayload, trimmed: false };
+          // Endgame fallback: omit verbose bestiary foe names so QR stays a scannable URL
+          var lean = JSON.parse(JSON.stringify(saved));
+          if (lean.bestiary) lean.bestiary.enemies = {};
+          return compressSaveCode(lean).then(function (leanCode) {
+            return { payload: baseUrl + "#save=" + encodeURIComponent(leanCode), trimmed: true };
+          });
+        }).then(function (res) {
+          if (res.payload.length > 2900) {
+            qrWrap.classList.add("hidden");
+            setStatus(saveMsg, "Save is too large for a QR code — use COPY SAVE CODE instead.", true);
+            return;
+          }
+          window.SUNSPIRE_QR.renderToCanvas(qrCanvas, res.payload, 260);
           qrWrap.classList.remove("hidden");
-          setStatus(saveMsg, "QR ready! Scan with your iPhone Camera to transfer this run.");
-        } catch (err) {
+          setStatus(saveMsg, res.trimmed
+            ? "QR ready! Scan with iPhone Camera (monster kill counts omitted for QR size; use Copy Save Code for full bestiary)."
+            : "QR ready! Scan with your iPhone Camera to transfer this run.");
+        }).catch(function (err) {
           setStatus(saveMsg, "QR error: " + err.message, true);
-        }
+        });
       });
     }
 
     document.getElementById("tmLoadSave").addEventListener("click", function (e) {
       e.stopPropagation();
-      try {
-        var parsed = decodeSaveCode(saveBox.value);
+      decodeSaveCodeAsync(saveBox.value).then(function (parsed) {
         parsed.lastSaveTs = Date.now();
         writeLocalSave(parsed);
         setStatus(saveMsg, "Save loaded! Reloading Sunspire...");
         setTimeout(function () { window.location.reload(); }, 450);
-      } catch (err) {
+      }).catch(function (err) {
         setStatus(saveMsg, "Invalid save code: " + err.message, true);
-      }
+      });
     });
 
     resetBtn.addEventListener("click", function (e) {
@@ -472,18 +542,19 @@
       banner.appendChild(tools);
     }
 
-    // Auto-open Save Transfer modal if launched via a scanned QR #save=SUNSPIRE1:... link
+    // Auto-open Save Transfer modal if launched via a scanned QR #save=SUNSPIRE1:... or SUNSPIRE2:... link
     if (window.location.hash && window.location.hash.indexOf("#save=") === 0) {
       try {
         var incoming = decodeURIComponent(window.location.hash.slice(6));
-        if (incoming.indexOf(CODE_PREFIX) === 0) {
-          decodeSaveCode(incoming);
-          saveBox.value = incoming;
-          openModal("save");
-          setStatus(saveMsg, "QR save detected! Tap LOAD SAVE CODE below to import.");
-          if (window.history && window.history.replaceState) {
-            window.history.replaceState(null, "", window.location.pathname + window.location.search);
-          }
+        if (incoming.indexOf(CODE_PREFIX) === 0 || incoming.indexOf(CODE_PREFIX_Z) === 0) {
+          decodeSaveCodeAsync(incoming).then(function () {
+            saveBox.value = incoming;
+            openModal("save");
+            setStatus(saveMsg, "QR save detected! Tap LOAD SAVE CODE below to import.");
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState(null, "", window.location.pathname + window.location.search);
+            }
+          }).catch(function () {});
         }
       } catch (e) {}
     }

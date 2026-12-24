@@ -220,30 +220,41 @@
       { key: "synergy", label: "SYNERGY", col: "#c084fc" },
       { key: "set", label: "SETS", col: "#34d399" }
     ];
-    var html =
-      '<div class="dd-dps-head">' +
-        '<span>⚔ ' + fmtNum(total / spanSec) + ' DPS</span>' +
-        '<button class="dd-dps-rst" data-dps="reset" title="Reset DPS Meter">↺</button>' +
-      '</div>';
+    if (!dpsEl.firstChild) {
+      var html =
+        '<div class="dd-dps-head">' +
+          '<span class="dd-dps-total">⚔ 0 DPS</span>' +
+          '<button class="dd-dps-rst" data-dps="reset" title="Reset DPS Meter">↺</button>' +
+        '</div>';
+      for (var r0 = 0; r0 < rows.length; r0++) {
+        var rw0 = rows[r0];
+        html +=
+          '<div class="dd-dps-row" data-dps-row="' + rw0.key + '">' +
+            '<span class="dd-dps-lbl">' + rw0.label + '</span>' +
+            '<div class="dd-dps-bar"><div class="dd-dps-fill" style="width:0%;background:' + rw0.col + '"></div></div>' +
+            '<span class="dd-dps-val">0 (0%)</span>' +
+          '</div>';
+      }
+      dpsEl.innerHTML = html;
+      var rst = dpsEl.querySelector("[data-dps='reset']");
+      if (rst) {
+        rst.addEventListener("click", function (e) {
+          e.stopPropagation();
+          dpsEvents = [];
+          renderDpsPanel();
+        });
+      }
+    }
+    var totEl = dpsEl.querySelector(".dd-dps-total");
+    if (totEl) totEl.textContent = "⚔ " + fmtNum(total / spanSec) + " DPS";
     for (var r = 0; r < rows.length; r++) {
       var rw = rows[r];
       var val = sums[rw.key] || 0;
       var pct = total > 0 ? Math.round((val / total) * 100) : 0;
-      html +=
-        '<div class="dd-dps-row">' +
-          '<span class="dd-dps-lbl">' + rw.label + '</span>' +
-          '<div class="dd-dps-bar"><div class="dd-dps-fill" style="width:' + pct + '%;background:' + rw.col + '"></div></div>' +
-          '<span class="dd-dps-val">' + fmtNum(val / spanSec) + ' (' + pct + '%)</span>' +
-        '</div>';
-    }
-    dpsEl.innerHTML = html;
-    var rst = dpsEl.querySelector("[data-dps='reset']");
-    if (rst) {
-      rst.addEventListener("click", function (e) {
-        e.stopPropagation();
-        dpsEvents = [];
-        renderDpsPanel();
-      });
+      var rowEl = dpsEl.querySelector("[data-dps-row='" + rw.key + "']");
+      if (!rowEl) continue;
+      rowEl.querySelector(".dd-dps-fill").style.width = pct + "%";
+      rowEl.querySelector(".dd-dps-val").textContent = fmtNum(val / spanSec) + " (" + pct + "%)";
     }
   }
 
@@ -919,6 +930,7 @@
     if (en.shredT > 0) dmg *= 1.28;
     if (en.boss && en.curseT > 0 && hasCompanion("duskhexer")) dmg *= 1.30;
 
+    var dpsSrc = opts.src || "hero";
     // Executioner & Soul Execute synergy below 35% HP
     if (en.hp < en.maxHp * 0.35) {
       if (hasTrait("executioner")) dmg *= 1.90;
@@ -926,6 +938,8 @@
         var synMult = hasTrait("synergy_std") ? 1.45 : 1.0;
         dmg *= 1.55 * synMult;
         col = "#c084fc";
+        trackBounty("synergies", 1);
+        dpsSrc = "synergy";
       }
     }
 
@@ -950,7 +964,7 @@
     }
 
     en.hp -= dmg;
-    recordDps(opts.src || "hero", dmg);
+    recordDps(dpsSrc, dmg);
     if (!opts.noSfx) sfx(isCrit ? "crit" : "hit");
     en.hurtT = 0.16;
     // Fallen Sovereign (2pc): Hitting Cursed foes grants +10% Lifesteal
@@ -2094,17 +2108,18 @@
             '<div class="dd-best-sub" style="color:' + bTrait.col + '">' + bTrait.ico + ' ' + bTrait.label + (bCnt > 0 ? (' · ×' + bCnt) : '') + '</div>';
           cGrid.appendChild(bCard);
         }
-        var bMons = cbm.monsters || {};
+        var bEn = Array.isArray(cbm.enemies) ? cbm.enemies : [];
+        var bSprs = cbm.enemySprites || {};
         var mKeys = ["brute", "swarmer", "cultist"];
         for (var mk = 0; mk < mKeys.length; mk++) {
-          var mon = bMons[mKeys[mk]];
-          if (!mon || !mon.name) continue;
-          var mCnt = enemiesMap[mon.name] || 0;
+          var mName = bEn[mk];
+          if (!mName) continue;
+          var mCnt = enemiesMap[mName] || 0;
           var mCard = document.createElement("div");
           mCard.className = "dd-best-card" + (mCnt > 0 ? " seen" : " unseen");
           mCard.innerHTML =
-            '<div class="dd-best-art"><img src="' + (mon.sprite || D.ENEMY_SPRITES[mKeys[mk]]) + '" alt="" /></div>' +
-            '<div class="dd-best-name">' + (mCnt > 0 ? host.escapeHtml(mon.name) : "???") + '</div>' +
+            '<div class="dd-best-art"><img src="' + (bSprs[mKeys[mk]] || D.ENEMY_SPRITES[mKeys[mk]]) + '" alt="" /></div>' +
+            '<div class="dd-best-name">' + (mCnt > 0 ? host.escapeHtml(mName) : "???") + '</div>' +
             '<div class="dd-best-sub">' + (mCnt > 0 ? ('SLAIN ×' + mCnt) : host.escapeHtml(cbm.name)) + '</div>';
           cGrid.appendChild(mCard);
         }
@@ -2836,8 +2851,6 @@
       hero.x = hAnc.x;
       hero.y = hAnc.y;
 
-      if (sunfireCd > 0) sunfireCd = Math.max(0, sunfireCd - dt);
-      if (orbitalCd > 0) orbitalCd = Math.max(0, orbitalCd - dt);
       if (shakeT > 0) shakeT = Math.max(0, shakeT - dt);
       if (bossIntroT > 0) bossIntroT = Math.max(0, bossIntroT - dt);
       if (stageTrans) {
@@ -2862,6 +2875,9 @@
       // Cozy calm pacing: no jarring hit-stop freezes (supports 1x / 2x toggle)
       var simDt = dt * (dd.combatSpeed === 2 ? 2.0 : 1.0);
       hitStopT = 0;
+
+      if (sunfireCd > 0) sunfireCd = Math.max(0, sunfireCd - simDt);
+      if (orbitalCd > 0) orbitalCd = Math.max(0, orbitalCd - simDt);
 
       if (hero.swingT > 0) hero.swingT = Math.max(0, hero.swingT - simDt);
       if (hero.hurtT > 0) hero.hurtT = Math.max(0, hero.hurtT - simDt);
@@ -2911,7 +2927,7 @@
           var prevB = Math.floor(em.burnT * 2);
           em.burnT = Math.max(0, em.burnT - simDt);
           if (Math.floor(em.burnT * 2) !== prevB) {
-            damageEnemy(em, st.atk * 0.36, false, "#ff5733", floorY, { pierce: true, noKb: true, noShake: true, noUlt: true, noSparks: true, noSyn: true });
+            damageEnemy(em, st.atk * 0.36, false, "#ff5733", floorY, { pierce: true, noKb: true, noShake: true, noUlt: true, noSparks: true, noSyn: true, noSfx: true });
             spawnSparks(em.x, (em.y || floorY) - em.sz, "#ff5733", 2, 0);
           }
         }
@@ -2919,7 +2935,7 @@
           var prevC = Math.floor(em.curseT * 2);
           em.curseT = Math.max(0, em.curseT - simDt);
           if (Math.floor(em.curseT * 2) !== prevC) {
-            damageEnemy(em, st.atk * 0.32, false, "#c084fc", floorY, { pierce: true, noKb: true, noShake: true, noUlt: true, noSparks: true, noSyn: true });
+            damageEnemy(em, st.atk * 0.32, false, "#c084fc", floorY, { pierce: true, noKb: true, noShake: true, noUlt: true, noSparks: true, noSyn: true, noSfx: true });
           }
         }
 

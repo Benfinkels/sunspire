@@ -79,6 +79,60 @@ check("toggleSpeed: function" in dd_js, "desk_dungeon.js missing toggleSpeed hoo
 check("toggleDps: function" in dd_js, "desk_dungeon.js missing toggleDps hook")
 check("function applyAutoCounter()" in dd_js, "desk_dungeon.js missing applyAutoCounter")
 check("function ensureBounties()" in dd_js, "desk_dungeon.js missing ensureBounties")
+check("cbm.monsters" not in dd_js, "desk_dungeon.js Bestiary must read cbm.enemies, not nonexistent cbm.monsters")
+check("sunfireCd = Math.max(0, sunfireCd - simDt)" in dd_js, "sunfireCd must scale with simDt at 2x speed")
+check("orbitalCd = Math.max(0, orbitalCd - simDt)" in dd_js, "orbitalCd must scale with simDt at 2x speed")
+
+# 7. Behavioral JS check via Node (if available): Bestiary atlas resolution + compressed QR save round-trip
+import shutil, subprocess
+if shutil.which("node"):
+    js_test = r"""
+const fs = require("fs");
+const vm = require("vm");
+const zlib = require("zlib");
+const ctx = { window: {}, TextEncoder, Uint8Array };
+vm.runInNewContext(fs.readFileSync("games/qrcode.js", "utf8"), ctx);
+vm.runInNewContext(fs.readFileSync("games/dungeon_atlas.js", "utf8"), ctx);
+vm.runInNewContext(fs.readFileSync("games/dungeon_data.js", "utf8"), ctx);
+const D = ctx.window.SUNSPIRE_DATA;
+const QR = ctx.window.SUNSPIRE_QR;
+const bosses = D.BIOMES.filter(b => b.boss && b.boss.name).length;
+const foes = D.BIOMES.reduce((n, b) => n + (Array.isArray(b.enemies) ? b.enemies.filter(Boolean).length : 0), 0);
+if (bosses !== 50 || foes !== 150) throw new Error(`Expected 50 bosses & 150 foes, got ${bosses}/${foes}`);
+const sampleSave = {
+  v: 3, depth: 35, maxDepth: 40, stage: 2, ascension: 0, gold: 45000, shards: 120, xp: 300, lvl: 28, bosses: 14,
+  heroClass: "sunblade", companions: ["dawnpriestess", "ironwright"], autoCast: true, stance: "fury",
+  gear: {
+    weapon: { uid: "w1", slot: "weapon", name: "Executioner Sunblade", pwr: 140, rarity: 3, trait: "executioner", temper: 4, setId: "sunspire_regalia" },
+    armor: { uid: "a1", slot: "armor", name: "Dawnward Plate", pwr: 130, rarity: 3, trait: "aegis_ward", temper: 3, setId: "sunspire_regalia" },
+    trinket: { uid: "t1", slot: "trinket", name: "Haste Filigree", pwr: 110, rarity: 2, trait: "chrono_shard", temper: 2, setId: null },
+    banner: { uid: "b1", slot: "banner", name: "Concord Crest", pwr: 115, rarity: 2, trait: "synergy_std", temper: 2, setId: null }
+  },
+  satchel: Array.from({ length: 6 }, (_, i) => ({ uid: "s" + i, slot: "weapon", name: "Siegebreaker Glaive", pwr: 120 + i, rarity: 2, trait: "siegebreaker", temper: 0, setId: "wilds_warden" })),
+  combatSpeed: 2,
+  loadouts: [
+    { heroClass: "sunblade", companions: ["dawnpriestess", "ironwright"], stance: "fury" },
+    { heroClass: "grovewarden", companions: ["frostbow", "dawnpriestess"], stance: "bastion" },
+    null
+  ],
+  bestiary: {
+    bosses: Object.fromEntries(D.BIOMES.slice(0, 15).map(b => [b.boss.name, 2])),
+    enemies: Object.fromEntries(D.BIOMES.slice(0, 15).flatMap(b => b.enemies.map(e => [e, 9])))
+  },
+  bounties: { day: "2026-12-24", list: [{ id: "kills", label: "Slay 25 Spire Foes", goal: 25, prog: 10, gold: 900, shards: 6, claimed: false }] },
+  legacyRelic: null, lastSaveTs: Date.now()
+};
+const z = zlib.deflateRawSync(Buffer.from(JSON.stringify(sampleSave)));
+const code = "SUNSPIRE2:" + z.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const url = "https://benfinkels.github.io/sunspire/#save=" + encodeURIComponent(code);
+const qr = QR.encode(url);
+if (qr.version > 32) throw new Error(`Compressed QR version too dense: v${qr.version} (${url.length}B)`);
+const b64 = code.slice("SUNSPIRE2:".length).replace(/-/g, "+").replace(/_/g, "/");
+const back = JSON.parse(zlib.inflateRawSync(Buffer.from(b64, "base64")).toString("utf8"));
+if (back.depth !== 35 || back.satchel.length !== 6) throw new Error("Compressed save round-trip mismatch");
+"""
+    res = subprocess.run(["node", "-e", js_test], cwd=str(ROOT), capture_output=True, text=True)
+    check(res.returncode == 0, f"Behavioral JS check failed: {res.stderr.strip() or res.stdout.strip()}")
 
 if errors:
     print("FAIL:")

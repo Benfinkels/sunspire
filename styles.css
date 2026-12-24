@@ -124,7 +124,7 @@ html, body {
 /* Floating Live DPS & Synergy Breakdown Meter */
 .dd-dps-panel {
   position: absolute;
-  top: 52px;
+  top: 96px;
   right: 14px;
   width: 215px;
   padding: 8px 10px;
@@ -209,6 +209,7 @@ html, body {
 .dd-loadout-cell {
   display: flex;
   align-items: stretch;
+  min-width: 0;
   border: 1px solid rgba(154, 116, 43, 0.4);
   border-radius: 4px;
   background: rgba(20, 12, 14, 0.85);
@@ -221,6 +222,7 @@ html, body {
 
 .dd-lo-apply {
   flex: 1;
+  min-width: 0;
   border: none;
   background: transparent;
   color: #e7d7bc;
@@ -428,8 +430,8 @@ html, body {
   border-radius: 3px;
   background: #ffffff;
   flex-shrink: 0;
-  width: 150px;
-  height: 150px;
+  width: 210px;
+  height: 210px;
   image-rendering: pixelated;
 }
 
