@@ -70,7 +70,7 @@ check(len(trait_ids) >= 12, f"Expected >=12 gear traits, found {len(trait_ids)}"
 missing_icons = [t for t in trait_ids if not (ROOT / f"assets/dungeon/icons/{t}.webp").is_file()]
 check(not missing_icons, f"Missing trait icons: {missing_icons}")
 
-# 6. Verify desk_dungeon.js starts with legacyRelic: null and has onResume + getSnapshot + QoL hooks
+# 6. Verify desk_dungeon.js starts with legacyRelic: null and has Wave 1-3 hooks
 dd_js = (ROOT / "games/desk_dungeon.js").read_text(encoding="utf-8")
 check("legacyRelic: null," in dd_js, "desk_dungeon.js should default legacyRelic to null")
 check("onResume: function" in dd_js, "desk_dungeon.js missing onResume hook")
@@ -79,29 +79,59 @@ check("toggleSpeed: function" in dd_js, "desk_dungeon.js missing toggleSpeed hoo
 check("toggleDps: function" in dd_js, "desk_dungeon.js missing toggleDps hook")
 check("function applyAutoCounter()" in dd_js, "desk_dungeon.js missing applyAutoCounter")
 check("function ensureBounties()" in dd_js, "desk_dungeon.js missing ensureBounties")
+check("function applyHeroWeaponProcs(" in dd_js, "desk_dungeon.js missing shared applyHeroWeaponProcs (Grovewarden fix)")
+check("function bossTraitsForBiome(" in dd_js, "desk_dungeon.js missing double-trait boss support")
+check("function ensureTalents()" in dd_js, "desk_dungeon.js missing Talent Codex support")
+check("!!opts.breaksArmor" in dd_js, "Ironclad armor must check breaksArmor, not generic pierce")
 check("cbm.monsters" not in dd_js, "desk_dungeon.js Bestiary must read cbm.enemies, not nonexistent cbm.monsters")
 check("sunfireCd = Math.max(0, sunfireCd - simDt)" in dd_js, "sunfireCd must scale with simDt at 2x speed")
 check("orbitalCd = Math.max(0, orbitalCd - simDt)" in dd_js, "orbitalCd must scale with simDt at 2x speed")
 
-# 7. Behavioral JS check via Node (if available): Bestiary atlas resolution + compressed QR save round-trip
+# 7. Behavioral JS check via Node (if available): Bestiary, Audio API, Weather/Uber data, QR round-trip
 import shutil, subprocess
 if shutil.which("node"):
     js_test = r"""
 const fs = require("fs");
 const vm = require("vm");
 const zlib = require("zlib");
-const ctx = { window: {}, TextEncoder, Uint8Array };
+const storage = {};
+const ctx = {
+  window: {}, TextEncoder, Uint8Array, Math, Date, Number, String, Array, Object, JSON,
+  localStorage: { getItem: (k) => (k in storage ? storage[k] : null), setItem: (k, v) => { storage[k] = String(v); } },
+  performance: { now: () => Date.now() },
+  setInterval: () => 1, clearInterval: () => {}
+};
+ctx.window = ctx;
+ctx.window.addEventListener = () => {};
+vm.runInNewContext(fs.readFileSync("games/sfx.js", "utf8"), ctx);
 vm.runInNewContext(fs.readFileSync("games/qrcode.js", "utf8"), ctx);
 vm.runInNewContext(fs.readFileSync("games/dungeon_atlas.js", "utf8"), ctx);
 vm.runInNewContext(fs.readFileSync("games/dungeon_data.js", "utf8"), ctx);
 const D = ctx.window.SUNSPIRE_DATA;
 const QR = ctx.window.SUNSPIRE_QR;
+const SFX = ctx.window.SUNSPIRE_SFX;
+if (SFX.setVolume(0.5) !== 0.5 || !SFX.setMusicOn(true) || !SFX.isMusicOn()) throw new Error("SFX volume/music API failed");
+if (!D.WEATHER_MODS || Object.keys(D.WEATHER_MODS).length < 5) throw new Error("Missing WEATHER_MODS");
+if (!Array.isArray(D.UBER_TALENTS) || D.UBER_TALENTS.length < 8) throw new Error("Missing UBER_TALENTS");
 const bosses = D.BIOMES.filter(b => b.boss && b.boss.name).length;
 const foes = D.BIOMES.reduce((n, b) => n + (Array.isArray(b.enemies) ? b.enemies.filter(Boolean).length : 0), 0);
 if (bosses !== 50 || foes !== 150) throw new Error(`Expected 50 bosses & 150 foes, got ${bosses}/${foes}`);
+// Scaling curve sanity check across T0 -> T25
+for (const [a, d, rar, lvl, temp, minH, maxH] of [[0,5,1,5,0,7,20],[15,233,2.95,760,35,5,25],[25,250,2.95,1200,52,8,35]]) {
+  const wp = Math.round((8 + d * 4.8) * rar * Math.pow(1.65, a));
+  const lvlM = 1 + Math.min(0.45, Math.max(0, lvl - 1) * 0.0045) + Math.max(0, lvl - 101) * 0.0012;
+  const effWp = wp * (1 + temp * 0.14 + Math.floor(temp / 4) * 0.11);
+  const atk = Math.round((12 + lvl * 3.4 + effWp * 2.25) * 1.12 * lvlM);
+  const bHp = Math.round(420 * (1 + (d - 1) * 0.48 + 0.32) * (1 + d / 95) * Math.pow(1.88, a));
+  const hits = bHp / atk;
+  if (hits < minH || hits > maxH) throw new Error(`T${a} D${d} hits out of bounds: ${hits.toFixed(1)} (expected ${minH}-${maxH})`);
+}
 const sampleSave = {
   v: 3, depth: 35, maxDepth: 40, stage: 2, ascension: 0, gold: 45000, shards: 120, xp: 300, lvl: 28, bosses: 14,
   heroClass: "sunblade", companions: ["dawnpriestess", "ironwright"], autoCast: true, stance: "fury",
+  slotTemper: { weapon: 4, armor: 3, trinket: 2, banner: 2 },
+  equippedTalents: { weapon: "executioner", armor: "aegis_ward", trinket: "chrono_shard", banner: "synergy_std" },
+  uberTalents: ["solar_sovereign"], equippedUber: "solar_sovereign",
   gear: {
     weapon: { uid: "w1", slot: "weapon", name: "Executioner Sunblade", pwr: 140, rarity: 3, trait: "executioner", temper: 4, setId: "sunspire_regalia" },
     armor: { uid: "a1", slot: "armor", name: "Dawnward Plate", pwr: 130, rarity: 3, trait: "aegis_ward", temper: 3, setId: "sunspire_regalia" },

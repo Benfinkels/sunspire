@@ -7,8 +7,9 @@
 
   var LOGICAL_W = 960;
   var LOGICAL_H = 540;
-  var APP_VERSION = "0.1.0";
+  var APP_VERSION = "0.2.0";
   var SAVE_KEY = "sunspire_save_v3";
+  var WX_KEY = "sunspire_weather_v1";
   var CODE_PREFIX = "SUNSPIRE1:";
   var CODE_PREFIX_Z = "SUNSPIRE2:";
 
@@ -58,11 +59,65 @@
       golden_hour: isGoldenHour(),
       weekend_raid: isWeekendDay(),
       weather_mod: "clear",
+      weather_temp_f: 65,
+      weather_wind_mph: 4,
+      weather_cond: "CLEAR",
       sheldon_awake: false
     },
     realms: [],
     profile: { starforge_era: 0, bosses_slain: 0, warp_relics: 0, dungeon_best_floor: 1 }
   };
+
+  function classifyWeather(code, tempF, windMph) {
+    var c = Number(code || 0);
+    var t = Number(tempF == null ? 65 : tempF);
+    var w = Number(windMph || 0);
+    if ((c >= 71 && c <= 86) || t <= 32) return "frost";
+    if ((c >= 51 && c <= 69) || (c >= 80 && c <= 99)) return "storm";
+    if (t >= 82) return "heat";
+    if (w >= 14) return "wind";
+    return "clear";
+  }
+
+  function applyWeatherState(mod, tempF, windMph, cond, persistCache) {
+    life.flags.weather_mod = mod || "clear";
+    if (tempF != null) life.flags.weather_temp_f = Math.round(tempF);
+    if (windMph != null) life.flags.weather_wind_mph = Math.round(windMph);
+    if (cond) life.flags.weather_cond = cond;
+    if (persistCache) {
+      try {
+        localStorage.setItem(WX_KEY, JSON.stringify({
+          mod: life.flags.weather_mod,
+          tempF: life.flags.weather_temp_f,
+          windMph: life.flags.weather_wind_mph,
+          cond: life.flags.weather_cond,
+          ts: Date.now()
+        }));
+      } catch (e) {}
+    }
+    if (activeScene && activeScene.onLifeUpdate) activeScene.onLifeUpdate(life);
+  }
+
+  function loadCachedWeather() {
+    try {
+      var raw = localStorage.getItem(WX_KEY);
+      if (!raw) return;
+      var w = JSON.parse(raw);
+      if (w && w.mod) applyWeatherState(w.mod, w.tempF, w.windMph, w.cond, false);
+    } catch (e) {}
+  }
+
+  function fetchOpenMeteo(lat, lon) {
+    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + encodeURIComponent(lat.toFixed(3)) +
+      "&longitude=" + encodeURIComponent(lon.toFixed(3)) +
+      "&current=temperature_2m,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph";
+    return fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      var cur = (d && d.current) || {};
+      var mod = classifyWeather(cur.weather_code, cur.temperature_2m, cur.wind_speed_10m);
+      applyWeatherState(mod, cur.temperature_2m, cur.wind_speed_10m, mod.toUpperCase(), true);
+      return { mod: mod, tempF: cur.temperature_2m, windMph: cur.wind_speed_10m };
+    });
+  }
 
   function escapeHtml(str) {
     return String(str).replace(/[&<>"']/g, function (c) {
@@ -471,65 +526,15 @@
       window.location.reload();
     });
 
-    // Inject native-styled utility buttons into Sunspire's top banner once the scene builds its DOM
+    // Inject standalone Playtest/Save/Weather gear button into Sunspire's top tools strip
+    var tools = stageEl.querySelector(".dd-top-tools");
     var banner = stageEl.querySelector(".dd-banner");
-    if (banner && !banner.querySelector(".dd-menu-btn")) {
-      var tools = document.createElement("div");
-      tools.className = "dd-top-tools";
-
-      var spdBtn = document.createElement("button");
-      spdBtn.className = "dd-menu-btn dd-spd-btn";
-      spdBtn.type = "button";
-      spdBtn.title = "Toggle Combat Speed (1x / 2x)";
-      spdBtn.setAttribute("aria-label", "Combat Speed");
-      var initSpd = (activeScene && activeScene.getSpeed) ? activeScene.getSpeed() : 1;
-      spdBtn.textContent = initSpd + "x";
-      if (initSpd === 2) spdBtn.classList.add("active");
-      spdBtn.addEventListener("click", function (e) {
-        e.stopPropagation();
-        if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.play("click");
-        var nextSpd = (activeScene && activeScene.toggleSpeed) ? activeScene.toggleSpeed() : 1;
-        spdBtn.textContent = nextSpd + "x";
-        spdBtn.classList.toggle("active", nextSpd === 2);
-      });
-      tools.appendChild(spdBtn);
-
-      var dpsBtn = document.createElement("button");
-      dpsBtn.className = "dd-menu-btn dd-dps-btn";
-      dpsBtn.type = "button";
-      dpsBtn.title = "Toggle Live DPS & Synergy Breakdown";
-      dpsBtn.setAttribute("aria-label", "DPS Meter");
-      dpsBtn.textContent = "📊";
-      dpsBtn.addEventListener("click", function (e) {
-        e.stopPropagation();
-        if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.play("click");
-        var open = (activeScene && activeScene.toggleDps) ? activeScene.toggleDps() : false;
-        dpsBtn.classList.toggle("active", !!open);
-      });
-      tools.appendChild(dpsBtn);
-
-      var sfxBtn = document.createElement("button");
-      sfxBtn.className = "dd-menu-btn dd-sfx-btn";
-      sfxBtn.type = "button";
-      sfxBtn.title = "Toggle Sound Effects";
-      sfxBtn.setAttribute("aria-label", "Sound Effects");
-      function syncSfxBtn() {
-        var m = window.SUNSPIRE_SFX ? window.SUNSPIRE_SFX.isMuted() : true;
-        sfxBtn.textContent = m ? "🔇" : "🔊";
-        sfxBtn.classList.toggle("muted", m);
-      }
-      syncSfxBtn();
-      sfxBtn.addEventListener("click", function (e) {
-        e.stopPropagation();
-        if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.toggleMute();
-        syncSfxBtn();
-      });
-      tools.appendChild(sfxBtn);
-
+    var hostContainer = tools || banner;
+    if (hostContainer && !hostContainer.querySelector(".dd-gear-btn")) {
       var btn = document.createElement("button");
-      btn.className = "dd-menu-btn";
+      btn.className = "dd-menu-btn dd-gear-btn";
       btn.type = "button";
-      btn.title = "Playtest Feedback & Save Transfer";
+      btn.title = "Playtest Feedback, Weather & Save Transfer";
       btn.setAttribute("aria-label", "Menu");
       btn.textContent = "⚙";
       btn.addEventListener("click", function (e) {
@@ -537,9 +542,53 @@
         if (window.SUNSPIRE_SFX) window.SUNSPIRE_SFX.play("click");
         openModal("feedback");
       });
-      tools.appendChild(btn);
+      hostContainer.appendChild(btn);
+    }
 
-      banner.appendChild(tools);
+    // Wire Weather tab controls (Live Local Open-Meteo or Manual Forecast)
+    var wxMeta = document.getElementById("tmWeatherMeta");
+    var wxMsg = document.getElementById("tmWeatherMsg");
+    var geoBtn = document.getElementById("tmGeoWeather");
+    function refreshWxMeta() {
+      if (!wxMeta) return;
+      var wMod = life.flags.weather_mod || "clear";
+      var wInfo = (window.SUNSPIRE_DATA && window.SUNSPIRE_DATA.WEATHER_MODS && window.SUNSPIRE_DATA.WEATHER_MODS[wMod]) || { ico: "☀", name: "CLEAR SKIES", short: "+10% Gold & XP" };
+      wxMeta.innerHTML = "<b>" + wInfo.ico + " " + wInfo.name + "</b> · " + Math.round(life.flags.weather_temp_f || 65) + "°F · " + Math.round(life.flags.weather_wind_mph || 0) + " mph<br>" + escapeHtml(wInfo.short);
+    }
+    refreshWxMeta();
+    if (geoBtn) {
+      geoBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (!navigator.geolocation) {
+          setStatus(wxMsg, "Geolocation unavailable — pick a weather preset below.", true);
+          return;
+        }
+        setStatus(wxMsg, "Checking local weather via Open-Meteo...");
+        navigator.geolocation.getCurrentPosition(function (pos) {
+          fetchOpenMeteo(pos.coords.latitude, pos.coords.longitude).then(function (res) {
+            refreshWxMeta();
+            setStatus(wxMsg, "Synced! Active weather: " + res.mod.toUpperCase() + " (" + Math.round(res.tempF) + "°F)");
+          }).catch(function () {
+            setStatus(wxMsg, "Weather lookup failed — pick a preset below.", true);
+          });
+        }, function () {
+          setStatus(wxMsg, "Location permission denied — pick a weather preset below.", true);
+        }, { timeout: 8000 });
+      });
+    }
+    var wxPicks = modal.querySelectorAll("[data-wxpick]");
+    for (var wp = 0; wp < wxPicks.length; wp++) {
+      (function (wb) {
+        wb.addEventListener("click", function (e) {
+          e.stopPropagation();
+          var m = wb.getAttribute("data-wxpick");
+          var sampleTemp = m === "heat" ? 91 : (m === "frost" ? 26 : (m === "storm" ? 54 : 68));
+          var sampleWind = m === "wind" ? 22 : 6;
+          applyWeatherState(m, sampleTemp, sampleWind, m.toUpperCase(), true);
+          refreshWxMeta();
+          setStatus(wxMsg, "Weather set to " + m.toUpperCase() + "!");
+        });
+      })(wxPicks[wp]);
     }
 
     // Auto-open Save Transfer modal if launched via a scanned QR #save=SUNSPIRE1:... or SUNSPIRE2:... link
@@ -567,6 +616,7 @@
     stageEl = document.getElementById("sunspireStage");
     setupCanvas();
     fitStage();
+    loadCachedWeather();
 
     if (def.init) def.init(hostApi);
     if (def.onEnter) def.onEnter();

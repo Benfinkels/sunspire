@@ -1,5 +1,13 @@
 # Sunspire Changelog
 
+## v0.2.0 (2026-12-26) — Immersion, Talent Codex & Endgame Rebalance
+- **Collectible Talent Codex & 8 Chase Uber Talents:** All 20 traits unlock & rank up (R1–R5) via drops or Gold Infusion and can be freely slotted into 4 Talent sockets without sacrificing gear power; 8 rule-breaking Uber Talents unlock via rare Boss drops, achievements, or the 1M Gold Dragonhoard prestige sink.
+- **Slot-Bound Tempering + Masterworking:** Tempering now lives on the gear slot (upgrading gear keeps your `+N` temper!) with +25% Masterwork surge milestones every 4th level.
+- **Audio Engine Overhaul:** Added Master Volume slider, independent SFX & Music toggles, procedural dark-fantasy lute/harp + boss war-drum combat music, and enemy/incoming hit, block, dodge, orb, and Uber drop SFX.
+- **Real-World Local Weather:** Heatwave, Rain & Storm, Winter Frost, Gale Winds, and Clear Skies now alter combat damage/healing/speed, tilt loot drop pools, and render live weather overlays (with optional zero-API-key Open-Meteo local sync + preset selector).
+- **Visual Talent Feedback:** Equipped Weapon/Armor/Trinket/Uber talents render distinct hero auras, orbiting Mirror Prism crystals, double cleave arcs, fire embers, frost rings, and lightning slashes.
+- **Endgame & Combat Fixes:** Rebalanced T0–T25 scaling curve & multiplicative Hero Level scaling, added Double-Trait Gatekeeper Bosses at Ascension T3+, Juiced Crossroads gold sink + AFK Standing Orders, fixed Ironclad armor bypass, Grovewarden weapon procs, Lyra Slam Barrier threshold, Cinder Mail on bosses, Thorns scaling, manual spell buttons when Auto-Cast is off, and `B`/`T` number formatting.
+
 ## v0.1.0 (2026-12-23) — Standalone Playtest Launch
 - Extracted standalone Sunspire PWA build from `shield-deck` (50 Biomes, 5 Acts, 4 Heroes, 4 Companions, 20 Gear Traits, 5 Item Sets, Mounts & Transmogs).
 - Added responsive 16:9 Retina stage scaling for Windows desktop/corner windows and iPhone (landscape + portrait).

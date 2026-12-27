@@ -29,6 +29,7 @@
             </div>
             <div class="tm-tabs">
               <button class="tm-tab active" data-tmtab="feedback">FEEDBACK</button>
+              <button class="tm-tab" data-tmtab="weather">WEATHER</button>
               <button class="tm-tab" data-tmtab="save">SAVE TRANSFER</button>
               <button class="tm-tab" data-tmtab="help">HOW TO PLAY</button>
             </div>
@@ -41,6 +42,22 @@
                 <button id="tmEmailReport" class="tm-btn">✉ OPEN EMAIL DRAFT</button>
               </div>
               <div id="tmFeedbackMsg" class="tm-status"></div>
+            </div>
+
+            <div class="tm-body hidden" data-tmpanel="weather">
+              <p class="tm-hint">Sync real-world local weather (via Open-Meteo, no account or API key) or pick a forecast to empower Fire, Storm, Frost, or Wind attacks &amp; drops!</p>
+              <div class="tm-live-meta" id="tmWeatherMeta">Weather: Clear Skies (+10% Gold &amp; XP)</div>
+              <div class="tm-row">
+                <button id="tmGeoWeather" class="tm-btn gold">📍 SYNC LIVE LOCAL WEATHER</button>
+              </div>
+              <div class="tm-row">
+                <button class="tm-btn" data-wxpick="clear">☀ CLEAR</button>
+                <button class="tm-btn" data-wxpick="heat">🔥 HEATWAVE</button>
+                <button class="tm-btn" data-wxpick="storm">⛈ STORM</button>
+                <button class="tm-btn" data-wxpick="frost">❄ FROST</button>
+                <button class="tm-btn" data-wxpick="wind">💨 WINDY</button>
+              </div>
+              <div id="tmWeatherMsg" class="tm-status"></div>
             </div>
 
             <div class="tm-body hidden" data-tmpanel="save">

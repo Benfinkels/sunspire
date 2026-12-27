@@ -17,9 +17,12 @@
   var scoutEl = null;
   var crossEl = null;
   var dpsEl = null;
+  var audioEl = null;
+  var audioOpen = false;
   var dpsOpen = false;
   var dpsEvents = [];
   var codexAct = 1;
+  var talentSlotFilter = "weapon";
   var scoutOpen = false;
   var drawerTab = "armory";
   var drawerOpen = false;
@@ -28,6 +31,7 @@
   var selGear = { kind: "eq", key: "weapon" };
   var activeTipId = null;
   var loaded = false;
+  var hydrated = false;
   var saveAccum = 0;
   var hudTick = 0;
 
@@ -80,9 +84,23 @@
     stance: "fury",
     activeBoon: null,
     eliteNext: false,
+    juicedNext: false,
+    wipedThisBiome: false,
+    crossroadsOrder: "boon",
     collection: { mounts: [], transmogs: [] },
     equippedMount: null,
     equippedTransmog: null,
+    slotTemper: { weapon: 0, armor: 0, trinket: 0, banner: 0 },
+    talents: {
+      cleave: { rank: 1, copies: 0 },
+      aegis_ward: { rank: 1, copies: 0 },
+      chrono_shard: { rank: 1, copies: 0 },
+      valor_std: { rank: 1, copies: 0 }
+    },
+    equippedTalents: { weapon: "cleave", armor: "aegis_ward", trinket: "chrono_shard", banner: "valor_std" },
+    uberTalents: [],
+    equippedUber: null,
+    stats: { synergies: 0, bountiesClaimed: 0, weatherKills: 0 },
     gear: {
       weapon: defaultItem("weapon", "Gilded Sunblade", 14, 1, "cleave"),
       armor: defaultItem("armor", "Crimson Brigandine", 18, 1, "aegis_ward"),
@@ -467,10 +485,179 @@
 
   function fmtNum(n) {
     n = Math.round(n || 0);
+    if (n >= 1000000000000) return (n / 1000000000000).toFixed(2) + "T";
+    if (n >= 1000000000) return (n / 1000000000).toFixed(2) + "B";
     if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
     if (n >= 10000) return Math.round(n / 1000) + "K";
     if (n >= 1000) return (n / 1000).toFixed(1) + "K";
     return String(n);
+  }
+
+  function ascGoldMult() {
+    return Math.pow(1.45, dd.ascension || 0);
+  }
+
+  function ascXpMult() {
+    return Math.pow(1.25, dd.ascension || 0);
+  }
+
+  function activeWeatherId() {
+    var flags = (host && host.getLife().flags) || {};
+    var m = flags.weather_mod || "clear";
+    return (D.WEATHER_MODS && D.WEATHER_MODS[m]) ? m : "clear";
+  }
+
+  function activeWeather() {
+    var id = activeWeatherId();
+    return (D.WEATHER_MODS && D.WEATHER_MODS[id]) || { id: "clear", name: "CLEAR SKIES", ico: "☀", col: "#fde047", short: "+10% Gold & XP", desc: "", dropTraits: [] };
+  }
+
+  function weatherPowerMult() {
+    return hasUber("stormcaller_eye") ? 2.0 : 1.0;
+  }
+
+  function hasUber(id) {
+    return dd.equippedUber === id;
+  }
+
+  function getUberById(id) {
+    var list = D.UBER_TALENTS || [];
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+
+  function ensureTalents() {
+    if (!dd.slotTemper || typeof dd.slotTemper !== "object") {
+      dd.slotTemper = { weapon: 0, armor: 0, trinket: 0, banner: 0 };
+    }
+    if (!dd.talents || typeof dd.talents !== "object") dd.talents = {};
+    if (!dd.equippedTalents || typeof dd.equippedTalents !== "object") dd.equippedTalents = {};
+    if (!Array.isArray(dd.uberTalents)) dd.uberTalents = [];
+    if (!dd.stats || typeof dd.stats !== "object") dd.stats = { synergies: 0, bountiesClaimed: 0, weatherKills: 0 };
+    for (var i = 0; i < D.GEAR_SLOTS.length; i++) {
+      var sl = D.GEAR_SLOTS[i];
+      var it = dd.gear && dd.gear[sl];
+      var curT = Number(dd.slotTemper[sl] || 0);
+      var itemT = Number((it && it.temper) || 0);
+      if (itemT > curT) dd.slotTemper[sl] = itemT;
+      if (it && it.trait && !dd.talents[it.trait]) dd.talents[it.trait] = { rank: 1, copies: 0 };
+      if (!dd.equippedTalents[sl] && it && it.trait) dd.equippedTalents[sl] = it.trait;
+    }
+    for (var s = 0; s < (dd.satchel || []).length; s++) {
+      var stIt = dd.satchel[s];
+      if (stIt && stIt.trait && !dd.talents[stIt.trait]) dd.talents[stIt.trait] = { rank: 1, copies: 0 };
+    }
+  }
+
+  function grantTalentCopy(slot, traitId, silent) {
+    if (!traitId) return false;
+    ensureTalents();
+    var rec = dd.talents[traitId];
+    var tr = getTrait(slot, traitId);
+    if (!rec) {
+      dd.talents[traitId] = { rank: 1, copies: 0 };
+      if (!silent) {
+        sfx("loot", 3);
+        pushPop(480, 145, "✦ TALENT UNLOCKED: " + (tr ? tr.name.toUpperCase() : traitId), tr ? tr.col : "#fde047", 2.5, true);
+      }
+      return true;
+    }
+    if (rec.rank >= 5) return false;
+    rec.copies = (rec.copies || 0) + 1;
+    var need = rec.rank * 3;
+    if (rec.copies >= need) {
+      rec.copies -= need;
+      rec.rank = Math.min(5, rec.rank + 1);
+      if (!silent) {
+        sfx("levelUp");
+        pushPop(480, 145, "★ TALENT RANK " + rec.rank + ": " + (tr ? tr.name.toUpperCase() : traitId) + "!", tr ? tr.col : "#34d399", 2.6, true);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function traitRank(traitId) {
+    var rec = dd.talents && dd.talents[traitId];
+    return rec ? Math.max(1, Math.min(5, rec.rank || 1)) : 1;
+  }
+
+  function traitPotency(traitId) {
+    return 1 + (traitRank(traitId) - 1) * 0.10;
+  }
+
+  function talentInfuseCost(rank) {
+    return Math.round(50000 * Math.pow(2.2, Math.max(0, (rank || 1) - 1)) * Math.max(1, ascGoldMult() * 0.35));
+  }
+
+  function juiceCost() {
+    return Math.round((8000 + dd.depth * 240) * ascGoldMult());
+  }
+
+  function unlockUber(uberId, silent) {
+    ensureTalents();
+    if (!uberId || dd.uberTalents.indexOf(uberId) !== -1) return false;
+    dd.uberTalents.push(uberId);
+    if (!dd.equippedUber) dd.equippedUber = uberId;
+    if (!silent) {
+      var u = getUberById(uberId);
+      sfx("uberDrop");
+      pushPop(480, 130, "✦ UBER TALENT UNLOCKED: " + (u ? u.name.toUpperCase() : uberId) + "!", u ? u.col : "#fde047", 3.6, true);
+    }
+    return true;
+  }
+
+  function maxSlotTemper() {
+    ensureTalents();
+    return Math.max(
+      dd.slotTemper.weapon || 0, dd.slotTemper.armor || 0,
+      dd.slotTemper.trinket || 0, dd.slotTemper.banner || 0
+    );
+  }
+
+  function totalMasterworks() {
+    ensureTalents();
+    return Math.floor((dd.slotTemper.weapon || 0) / 4) +
+      Math.floor((dd.slotTemper.armor || 0) / 4) +
+      Math.floor((dd.slotTemper.trinket || 0) / 4) +
+      Math.floor((dd.slotTemper.banner || 0) / 4);
+  }
+
+  function checkUberAchievements(silent) {
+    ensureTalents();
+    var list = D.UBER_TALENTS || [];
+    for (var i = 0; i < list.length; i++) {
+      var u = list[i];
+      if (!u.achKind || dd.uberTalents.indexOf(u.id) !== -1) continue;
+      var val = 0;
+      if (u.achKind === "bosses") val = dd.bosses || 0;
+      else if (u.achKind === "synergies") val = (dd.stats && dd.stats.synergies) || 0;
+      else if (u.achKind === "temper") val = maxSlotTemper();
+      else if (u.achKind === "lvl") val = dd.lvl || 1;
+      else if (u.achKind === "ascension") val = dd.ascension || 0;
+      else if (u.achKind === "bounties") val = (dd.stats && dd.stats.bountiesClaimed) || 0;
+      else if (u.achKind === "weatherKills") val = (dd.stats && dd.stats.weatherKills) || 0;
+      if (val >= u.achGoal) unlockUber(u.id, silent);
+    }
+  }
+
+  function bossTraitsForBiome(bm) {
+    var primary = (bm && bm.boss && bm.boss.trait) || "armored";
+    var out = [primary];
+    // Double-Trait Gatekeeper Bosses start at Ascension T3+ for deeper pre-fight counter puzzles!
+    if ((dd.ascension || 0) >= 3) {
+      var allT = ["armored", "regenerating", "arcane", "berserker"];
+      var others = allT.filter(function (k) { return k !== primary; });
+      var seed = Math.floor((dd.depth - 1) / 5) + (dd.ascension || 0);
+      out.push(others[seed % others.length]);
+    }
+    return out;
+  }
+
+  function bossHasTrait(en, traitKey) {
+    if (!en || !en.boss) return false;
+    if (Array.isArray(en.bossTraits)) return en.bossTraits.indexOf(traitKey) !== -1;
+    return en.bossTrait === traitKey;
   }
 
   function getStance() {
@@ -531,28 +718,42 @@
 
   function getBossCounterInfo() {
     var bm = activeBiome();
-    var btKey = (bm && bm.boss && bm.boss.trait) || "armored";
+    var traitKeys = bossTraitsForBiome(bm);
+    var btKey = traitKeys[0] || "armored";
     var bt = D.BOSS_TRAITS[btKey] || D.BOSS_TRAITS.armored;
-    var ok = false;
-    if (bt.counterClasses && bt.counterClasses.indexOf(dd.heroClass) !== -1) ok = true;
-    for (var c = 0; c < (bt.counterComps || []).length; c++) if (hasCompanion(bt.counterComps[c])) ok = true;
-    for (var t = 0; t < (bt.counterTraits || []).length; t++) if (hasTrait(bt.counterTraits[t])) ok = true;
-    return { biome: bm, traitKey: btKey, bt: bt, countered: ok };
+    var bt2 = traitKeys[1] ? (D.BOSS_TRAITS[traitKeys[1]] || null) : null;
+    function isKeyCountered(k) {
+      var info = D.BOSS_TRAITS[k];
+      if (!info) return true;
+      if (info.counterClasses && info.counterClasses.indexOf(dd.heroClass) !== -1) return true;
+      for (var c = 0; c < (info.counterComps || []).length; c++) if (hasCompanion(info.counterComps[c])) return true;
+      for (var t = 0; t < (info.counterTraits || []).length; t++) if (hasTrait(info.counterTraits[t])) return true;
+      return false;
+    }
+    var ok1 = isKeyCountered(btKey);
+    var ok2 = bt2 ? isKeyCountered(traitKeys[1]) : true;
+    return { biome: bm, traitKey: btKey, traitKeys: traitKeys, bt: bt, bt2: bt2, countered: ok1 && ok2, ok1: ok1, ok2: ok2 };
   }
 
   function isTraitBossCounter(traitId) {
     var info = getBossCounterInfo();
-    return !!(info.bt.counterTraits && info.bt.counterTraits.indexOf(traitId) !== -1);
+    if (info.bt && info.bt.counterTraits && info.bt.counterTraits.indexOf(traitId) !== -1) return true;
+    if (info.bt2 && info.bt2.counterTraits && info.bt2.counterTraits.indexOf(traitId) !== -1) return true;
+    return false;
   }
 
   function isCompBossCounter(compId) {
     var info = getBossCounterInfo();
-    return !!(info.bt.counterComps && info.bt.counterComps.indexOf(compId) !== -1);
+    if (info.bt && info.bt.counterComps && info.bt.counterComps.indexOf(compId) !== -1) return true;
+    if (info.bt2 && info.bt2.counterComps && info.bt2.counterComps.indexOf(compId) !== -1) return true;
+    return false;
   }
 
   function isClassBossCounter(clsId) {
     var info = getBossCounterInfo();
-    return !!(info.bt.counterClasses && info.bt.counterClasses.indexOf(clsId) !== -1);
+    if (info.bt && info.bt.counterClasses && info.bt.counterClasses.indexOf(clsId) !== -1) return true;
+    if (info.bt2 && info.bt2.counterClasses && info.bt2.counterClasses.indexOf(clsId) !== -1) return true;
+    return false;
   }
 
   function synBoonMult() {
@@ -564,26 +765,32 @@
   }
 
   function reforgeCost() {
-    var base = Math.round(140 + dd.depth * 35);
+    var base = Math.round((140 + dd.depth * 35) * ascGoldMult());
     return dd.activeBoon === "forge_discount" ? Math.round(base * 0.5) : base;
   }
 
   function forgeSetCost() {
-    var base = Math.round(320 + dd.depth * 75);
+    var base = Math.round((320 + dd.depth * 75) * ascGoldMult());
     return dd.activeBoon === "forge_discount" ? Math.round(base * 0.5) : base;
   }
 
   function addSatchelItem(item) {
+    if (item && item.trait) grantTalentCopy(item.slot, item.trait, false);
     if (dd.satchel.length >= 6) {
       var lowIdx = 0;
       for (var s = 1; s < dd.satchel.length; s++) {
-        if (dd.satchel[s].pwr < dd.satchel[lowIdx].pwr) lowIdx = s;
+        if (itemBaseScore(dd.satchel[s]) < itemBaseScore(dd.satchel[lowIdx])) lowIdx = s;
       }
       var tossed = dd.satchel.splice(lowIdx, 1)[0];
       dd.shards += Math.max(2, (tossed.rarity || 1) + 1);
     }
     dd.satchel.push(item);
     if (!drawerOpen || drawerTab !== "armory") unseenLoot = Math.min(6, unseenLoot + 1);
+  }
+
+  function itemBaseScore(it) {
+    if (!it) return 0;
+    return (it.pwr || 0) * (1 + (it.rarity || 0) * 0.04);
   }
 
   function triggerBiomeTransition(nextBiome) {
@@ -655,16 +862,27 @@
     return list[0];
   }
 
+  function activeSlotTrait(slot) {
+    if (dd.equippedTalents && dd.equippedTalents[slot]) return dd.equippedTalents[slot];
+    var it = dd.gear && dd.gear[slot];
+    return it ? it.trait : null;
+  }
+
   function hasTrait(traitId) {
     for (var i = 0; i < D.GEAR_SLOTS.length; i++) {
-      var it = dd.gear[D.GEAR_SLOTS[i]];
-      if (it && it.trait === traitId) return true;
+      if (activeSlotTrait(D.GEAR_SLOTS[i]) === traitId) return true;
     }
     return false;
   }
 
   function hasCompanion(compId) {
     return dd.companions.indexOf(compId) !== -1;
+  }
+
+  function hasSynergy(id) {
+    var list = activeSynergies();
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return true;
+    return false;
   }
 
   function activeSynergies() {
@@ -681,28 +899,47 @@
     return out;
   }
 
-  function itemEffPower(it) {
+  // Slot-bound Tempering with Diablo-style Masterwork spikes every 4th level (+25% instead of +14%)
+  function slotTemperMult(slot) {
+    var t = (dd.slotTemper && dd.slotTemper[slot]) || 0;
+    var mw = Math.floor(t / 4);
+    return 1 + t * 0.14 + mw * 0.11;
+  }
+
+  function itemEffPower(it, applySlotTemper) {
     if (!it) return 6;
-    return Math.round(it.pwr * (1 + (it.temper || 0) * 0.14));
+    if (applySlotTemper === false) return Math.round(it.pwr || 6);
+    var mult = slotTemperMult(it.slot);
+    return Math.round((it.pwr || 6) * mult);
   }
 
   function heroStats() {
     var cls = getHeroClass(dd.heroClass);
     var stance = getStance();
     var flags = (host && host.getLife().flags) || {};
-    var wP = itemEffPower(dd.gear.weapon);
-    var aP = itemEffPower(dd.gear.armor);
-    var tP = itemEffPower(dd.gear.trinket);
-    var bP = itemEffPower(dd.gear.banner);
+    var wxId = activeWeatherId();
+    var wxPow = weatherPowerMult();
+    var wP = itemEffPower(dd.gear.weapon, true);
+    var aP = itemEffPower(dd.gear.armor, true);
+    var tP = itemEffPower(dd.gear.trinket, true);
+    var bP = itemEffPower(dd.gear.banner, true);
 
+    // Hero Level scales multiplicatively so leveling remains impactful from Lv.1 to Lv.1200+
+    var lvlMult = 1 + Math.min(0.45, Math.max(0, (dd.lvl || 1) - 1) * 0.0045) + Math.max(0, (dd.lvl || 1) - 101) * 0.0012;
     var codexAtkMult = 1 + completedBestiaryActs() * 0.02;
-    var maxHp = Math.round((130 + dd.lvl * 22 + aP * 4.2 + bP * 1.6) * cls.bonusHp);
-    var atk = Math.round((12 + dd.lvl * 3.4 + wP * 1.15 + tP * 0.65 + bP * 0.45) * cls.bonusAtk * (stance.atkMult || 1.0) * codexAtkMult);
-    if (hasTrait("bloodforge") && hero.hp < hero.maxHp * 0.5) atk = Math.round(atk * 1.30);
-    var crit = Math.min(0.80, 0.12 + cls.bonusCrit + (stance.critAdd || 0) + (flags.coding_overclock ? 0.10 : 0) + (flags.solar_noon ? 0.15 : 0));
-    var spd = cls.bonusSpd * (hasTrait("chrono_shard") ? 1.15 : 1.0) * (flags.gpu_overdrive ? 1.15 : 1.0) * (flags.golden_hour ? 1.10 : 1.0);
-    var lifesteal = cls.id === "ashen_vow" ? 0.12 : 0.0;
-    return { maxHp: maxHp, atk: atk, crit: crit, spd: spd, lifesteal: lifesteal };
+    var gameAtkMult = flags.gaming_active ? 1.10 : 1.0;
+    var dragonMult = hasUber("dragonhoard_crest") ? (1 + Math.min(0.40, Math.floor((dd.gold || 0) / 250000) * 0.04)) : 1.0;
+
+    var maxHp = Math.round((130 + dd.lvl * 22 + aP * 4.2 + bP * 1.6) * cls.bonusHp * lvlMult);
+    var atk = Math.round((12 + dd.lvl * 3.4 + wP * 1.15 + tP * 0.65 + bP * 0.45) * cls.bonusAtk * (stance.atkMult || 1.0) * codexAtkMult * lvlMult * gameAtkMult * dragonMult);
+    if (hasTrait("bloodforge") && hero.hp < hero.maxHp * 0.5) atk = Math.round(atk * (1 + 0.30 * traitPotency("bloodforge")));
+    var crit = Math.min(0.85, 0.12 + cls.bonusCrit + (stance.critAdd || 0) + (flags.coding_overclock ? 0.10 : 0) + (flags.solar_noon ? 0.15 : 0));
+    var windSpd = (wxId === "wind") ? (1 + 0.15 * wxPow) : 1.0;
+    var spd = cls.bonusSpd * (hasTrait("chrono_shard") ? (1 + 0.15 * traitPotency("chrono_shard")) : 1.0) * (flags.gpu_overdrive ? 1.15 : 1.0) * (flags.golden_hour ? 1.10 : 1.0) * windSpd;
+    var healMult = (wxId === "storm") ? (1 + 0.25 * wxPow) : 1.0;
+    var critDmg = 1.85 + (hasUber("deepforge_anvil") ? totalMasterworks() * 0.10 : 0);
+    var lifesteal = (cls.id === "ashen_vow" ? 0.12 : 0.0) * healMult;
+    return { maxHp: maxHp, atk: atk, crit: crit, critDmg: critDmg, spd: spd, lifesteal: lifesteal, healMult: healMult };
   }
 
   function getHeroAnchor(cw, floorY) {
@@ -744,33 +981,37 @@
     var biome = activeBiome();
     var isBossDepth = (dd.depth % 5 === 0);
     var isBoss = isBossDepth && (dd.stage === 3) && !dd.farmingGate;
+    if (window.SUNSPIRE_SFX && window.SUNSPIRE_SFX.setBossMode) window.SUNSPIRE_SFX.setBossMode(isBoss);
     var flags = (host && host.getLife().flags) || {};
-    var ascMult = Math.pow(2.2, dd.ascension || 0);
-    var eliteHp = dd.eliteNext ? 1.50 : 1.0;
-    var hpScale = (1 + (dd.depth - 1) * 0.46 + (dd.stage - 1) * 0.15) * ascMult * eliteHp;
-    var atkScale = (1 + (dd.depth - 1) * 0.30) * Math.pow(1.75, dd.ascension || 0) * (dd.eliteNext ? 1.18 : 1.0);
+    var ascMult = Math.pow(1.88, dd.ascension || 0);
+    var eliteHp = dd.juicedNext ? 2.0 : (dd.eliteNext ? 1.50 : 1.0);
+    var depthRampHp = 1 + (dd.depth / 95.0);
+    var depthRampAtk = 1 + (dd.depth / 75.0);
+    var hpScale = (1 + (dd.depth - 1) * 0.48 + (dd.stage - 1) * 0.16) * depthRampHp * ascMult * eliteHp;
+    var atkScale = (1 + (dd.depth - 1) * 0.36) * depthRampAtk * Math.pow(1.86, dd.ascension || 0) * (dd.juicedNext ? 1.28 : (dd.eliteNext ? 1.18 : 1.0));
 
-    // Dawnward Plate starts every wave with a 30% golden barrier (boosted by Deepforge 2pc)!
+    // Dawnward Plate starts every wave with a 30% golden barrier (boosted by Deepforge 2pc & Talent Rank)!
     if (hasTrait("aegis_ward")) {
-      hero.barrier = Math.max(hero.barrier, Math.round(heroStats().maxHp * 0.30 * wardMult()));
+      hero.barrier = Math.max(hero.barrier, Math.round(heroStats().maxHp * 0.30 * traitPotency("aegis_ward") * wardMult()));
     }
     triggerBiomeTransition(biome);
     stageTrans = { t: 0.68, dur: 0.68 };
 
     if (isBoss) {
-      var bTrait = biome.boss.trait;
-      var bHp = Math.round(235 * hpScale * (flags.blood_moon ? 1.2 : 1));
+      var bTraits = bossTraitsForBiome(biome);
+      var bTrait = bTraits[0];
+      var bHp = Math.round(420 * hpScale * (flags.blood_moon ? 1.2 : 1));
       var bx = Math.round(w * 0.71);
       var by = Math.round(floorY + 6);
       bossIntroT = 1.6;
       addShake(5.0, 0.28);
       enemies.push({
-        name: biome.boss.name, boss: true, bossTrait: bTrait, arch: "boss",
+        name: biome.boss.name, boss: true, bossTrait: bTrait, bossTraits: bTraits, arch: "boss",
         sprite: biome.boss.sprite || (D.ENEMY_SPRITES && D.ENEMY_SPRITES.boss),
         x: bx, y: by, homeX: bx, homeY: by, depthScale: 1.08,
-        spawnT: 0.62, spawnDur: 0.62, spawnMode: (bTrait === "arcane" ? "portal" : "stride"),
+        spawnT: 0.62, spawnDur: 0.62, spawnMode: (bTraits.indexOf("arcane") !== -1 ? "portal" : "stride"),
         hp: bHp, maxHp: bHp,
-        atk: Math.round(17 * atkScale), atkCd: 1.45, hurtT: 0, sz: 50,
+        atk: Math.round(22 * atkScale), atkCd: 1.45, hurtT: 0, sz: 50,
         chargeT: 0, chargeCd: 4.8, stunT: 0, kbX: 0, lungeX: 0, lungeY: 0,
         guardT: 0, guardCd: 99, burnT: 0, chillT: 0, shredT: 0, curseT: 0, witherT: 0,
         freezeStacks: 0, enraged: false, jumpY: 0, jumpVy: 0, phase: Math.random() * 6.28
@@ -823,30 +1064,36 @@
 
   function dropLoot(x, y, isBoss) {
     var flags = (host && host.getLife().flags) || {};
-    var compass = hasTrait("gilded_compass") ? 0.25 : 0;
-    var roll = Math.random() + (isBoss ? 0.55 : 0) + compass + (flags.blood_moon ? 0.16 : 0);
-    var rIdx = roll > 1.42 ? 4 : (roll > 1.08 ? 3 : (roll > 0.78 ? 2 : (roll > 0.42 ? 1 : 0)));
+    var wx = activeWeather();
+    var compass = hasTrait("gilded_compass") ? 0.25 * traitPotency("gilded_compass") : 0;
+    var roll = Math.random() + (isBoss ? 0.55 : 0) + compass + (flags.blood_moon ? 0.16 : 0) + (dd.juicedNext ? 0.45 : 0);
+    var rIdx = (isBoss && dd.juicedNext) ? 4 : (roll > 1.42 ? 4 : (roll > 1.08 ? 3 : (roll > 0.78 ? 2 : (roll > 0.42 ? 1 : 0))));
     var rar = D.RARITIES[rIdx];
 
     // Auto-salvage plain IRON drops so satchel stays strictly meaningful choices!
     if (rIdx === 0 && !isBoss) {
-      var sg = Math.round(14 * (1 + dd.depth * 0.4));
+      var sg = Math.round(14 * (1 + dd.depth * 0.4) * ascGoldMult());
       var ss = 1 + (hasTrait("gilded_compass") ? 1 : 0);
       dd.gold += sg; dd.shards += ss;
-      pushPop(x, y - 34, "+" + sg + "G · +" + ss + " SHARD", "#d4af37", 1.25, false);
+      pushPop(x, y - 34, "+" + fmtNum(sg) + "G · +" + ss + " SHARD", "#d4af37", 1.25, false);
       return;
     }
 
     var slot = D.GEAR_SLOTS[Math.floor(Math.random() * D.GEAR_SLOTS.length)];
     var traitList = D.TRAITS[slot];
     var tr = traitList[Math.floor(Math.random() * traitList.length)];
+    // Weather affinity: 38% chance to tilt drop trait toward active local weather's elemental pool!
+    if (wx.dropTraits && wx.dropTraits.length && Math.random() < 0.38) {
+      var wxMatches = traitList.filter(function (t0) { return wx.dropTraits.indexOf(t0.id) !== -1; });
+      if (wxMatches.length) tr = wxMatches[Math.floor(Math.random() * wxMatches.length)];
+    }
     var nouns = D.SLOT_NOUNS[slot];
     var name = tr.name.split(" ")[0] + " " + nouns[Math.floor(Math.random() * nouns.length)];
     var ascScale = Math.pow(1.65, dd.ascension || 0);
     var pwr = Math.round((8 + dd.depth * 4.8) * rar.mult * ascScale * (0.94 + Math.random() * 0.16));
     var biome = activeBiome();
     var actSet = getActSet((biome && biome.act) || 1);
-    var rolledSetId = (actSet && (isBoss || dd.eliteNext || Math.random() < 0.48)) ? actSet.id : null;
+    var rolledSetId = (actSet && (isBoss || dd.eliteNext || dd.juicedNext || Math.random() < 0.48)) ? actSet.id : null;
     var item = defaultItem(slot, name, pwr, rIdx, tr.id, rolledSetId);
     if (rolledSetId && unlockTransmog(rolledSetId)) {
       pushPop(x, y - 92, "✦ TRANSMOG UNLOCKED: " + actSet.short + "!", actSet.col, 2.6, true);
@@ -860,26 +1107,32 @@
     if (isBoss || rolledSetId) {
       pushPop(x, y - 56, (rolledSetId ? ("✦ " + actSet.short + ": ") : "") + tr.name.toUpperCase(), rolledSetId ? actSet.col : rar.col, 1.9, true);
     }
-    if (drawerOpen && drawerTab === "armory") renderDrawer();
+    if (drawerOpen && (drawerTab === "armory" || drawerTab === "talents")) renderDrawer();
   }
 
   function triggerThermalShatter(en, floorY) {
     var st = heroStats();
     var ey = en.y || floorY;
-    var synMult = (hasTrait("synergy_std") ? 1.65 : 1.0) * synBoonMult();
-    var burst = st.atk * 2.1 * synMult;
+    var wxId = activeWeatherId();
+    var frostBoost = (wxId === "frost") ? (1 + 0.25 * weatherPowerMult()) : 1.0;
+    var synMult = (hasTrait("synergy_std") ? (1 + 0.65 * traitPotency("synergy_std")) : 1.0) * synBoonMult() * frostBoost;
+    var uberMult = hasUber("solar_sovereign") ? 1.65 : 1.0;
+    var burst = st.atk * 2.1 * synMult * uberMult;
     en.chillT = 0;
     en.burnT = 0;
     sfx("shatter");
     trackBounty("synergies", 1);
+    if (dd.stats) dd.stats.synergies = (dd.stats.synergies || 0) + 1;
+    checkUberAchievements(false);
     addShake(4.2, 0.18);
     hitStopT = Math.max(hitStopT, 0.045);
-    fx.push({ kind: "burst", x: en.x, y: ey - en.sz, col: "#38bdf8", ttl: 0.42 });
+    fx.push({ kind: "burst", x: en.x, y: ey - en.sz, col: hasUber("solar_sovereign") ? "#fde047" : "#38bdf8", ttl: 0.42 });
     spawnSparks(en.x, ey - en.sz, "#38bdf8", 8, 0);
     spawnSparks(en.x, ey - en.sz, "#ff5733", 8, 0);
-    pushPop(en.x, ey - en.sz * 2.3 - 20, "❄🔥 THERMAL SHATTER!", "#38bdf8", 1.5, true);
+    pushPop(en.x, ey - en.sz * 2.3 - 20, hasUber("solar_sovereign") ? "☀ SOLAR SHATTER!" : "❄🔥 THERMAL SHATTER!", hasUber("solar_sovereign") ? "#fde047" : "#38bdf8", 1.5, true);
     for (var i = 0; i < enemies.length; i++) {
       if (Math.abs(enemies[i].x - en.x) < 220) {
+        if (hasUber("solar_sovereign")) enemies[i].curseT = Math.max(enemies[i].curseT || 0, 5.0);
         damageEnemy(enemies[i], burst, true, "#38bdf8", floorY, { pierce: true, noSyn: true, src: "synergy" });
       }
     }
@@ -903,12 +1156,13 @@
     var ey = en.y || floorY;
     var st = heroStats();
 
-    // Boss IRONCLAD armor blocks 72% damage until SHATTERED
-    if (en.boss && en.bossTrait === "armored") {
-      var counteredArmor = en.shredT > 0 || opts.pierce || hasTrait("siegebreaker");
+    // Boss IRONCLAD armor blocks 72% damage until genuinely SHATTERED (shredT, Siegebreaker, or breaksArmor skill)
+    if (bossHasTrait(en, "armored")) {
+      var counteredArmor = en.shredT > 0 || !!opts.breaksArmor || hasTrait("siegebreaker");
       if (!counteredArmor) {
         dmg *= 0.28;
-      } else if (!en.counterPopped) {
+      } else if (!en.counterPoppedArmor) {
+        en.counterPoppedArmor = true;
         en.counterPopped = true;
         dmg *= 1.45;
         hitStopT = Math.max(hitStopT, 0.048);
@@ -916,12 +1170,14 @@
         pushPop(en.x, ey - 155, "✦ COUNTERED! ARMOR SHATTERED", "#fde047", 1.8, true);
       }
     }
-    if (en.boss && en.bossTrait === "regenerating" && en.witherT > 0 && !en.counterPopped) {
+    if (bossHasTrait(en, "regenerating") && en.witherT > 0 && !en.counterPoppedRegen) {
+      en.counterPoppedRegen = true;
       en.counterPopped = true;
       fx.push({ kind: "burst", x: en.x, y: ey - 55, col: "#34d399", ttl: 0.45 });
       pushPop(en.x, ey - 155, "✦ COUNTERED! HEAL BROKEN", "#34d399", 1.8, true);
     }
-    if (en.boss && en.bossTrait === "berserker" && en.chillT > 0 && !en.counterPopped) {
+    if (bossHasTrait(en, "berserker") && en.chillT > 0 && !en.counterPoppedWrath) {
+      en.counterPoppedWrath = true;
       en.counterPopped = true;
       fx.push({ kind: "burst", x: en.x, y: ey - 55, col: "#38bdf8", ttl: 0.45 });
       pushPop(en.x, ey - 155, "✦ COUNTERED! WRATH CHILLED", "#38bdf8", 1.8, true);
@@ -931,23 +1187,24 @@
     if (en.boss && en.curseT > 0 && hasCompanion("duskhexer")) dmg *= 1.30;
 
     var dpsSrc = opts.src || "hero";
-    // Executioner & Soul Execute synergy below 35% HP
+    // Executioner & Soul Execute synergy below 35% HP (aligned with activeSynergies UI!)
     if (en.hp < en.maxHp * 0.35) {
-      if (hasTrait("executioner")) dmg *= 1.90;
-      if (en.curseT > 0 && !opts.noSyn) {
-        var synMult = hasTrait("synergy_std") ? 1.45 : 1.0;
+      if (hasTrait("executioner")) dmg *= (1 + 0.90 * traitPotency("executioner"));
+      if (en.curseT > 0 && !opts.noSyn && hasSynergy("soul_execute")) {
+        var synMult = hasTrait("synergy_std") ? (1 + 0.45 * traitPotency("synergy_std")) : 1.0;
         dmg *= 1.55 * synMult;
         col = "#c084fc";
         trackBounty("synergies", 1);
+        if (dd.stats) dd.stats.synergies = (dd.stats.synergies || 0) + 1;
         dpsSrc = "synergy";
       }
     }
 
     // Wither Reliquary cuts boss healing on every hero hit
-    if (hasTrait("wither_orb")) en.witherT = Math.max(en.witherT || 0, 5.0);
+    if (hasTrait("wither_orb")) en.witherT = Math.max(en.witherT || 0, 5.0 * traitPotency("wither_orb"));
 
-    // Brute Iron Shield guard
-    var breaksShield = opts.pierce || hasTrait("siegebreaker");
+    // Brute Iron Shield guard (requires breaksArmor or Siegebreaker — not generic pierce!)
+    var breaksShield = !!opts.breaksArmor || hasTrait("siegebreaker") || en.shredT > 0;
     if (en.guardT > 0 && !breaksShield) {
       dmg *= 0.50;
       spawnSparks(en.x - en.sz * 0.6, ey - en.sz * 0.9, "#94a3b8", 4, -1);
@@ -963,13 +1220,15 @@
       hitStopT = Math.max(hitStopT, 0.045);
     }
 
+    var preHp = en.hp;
     en.hp -= dmg;
+    if (en.hp <= 0 && preHp > 0) en.overkill = Math.max(0, dmg - preHp);
     recordDps(dpsSrc, dmg);
     if (!opts.noSfx) sfx(isCrit ? "crit" : "hit");
     en.hurtT = 0.16;
     // Fallen Sovereign (2pc): Hitting Cursed foes grants +10% Lifesteal
     if (en.curseT > 0 && hasSetBonus("fallen_sovereign", 2) && !opts.noSyn) {
-      hero.hp = Math.min(hero.maxHp, hero.hp + Math.min(hero.maxHp * 0.08, dmg * 0.10));
+      hero.hp = Math.min(hero.maxHp, hero.hp + Math.min(hero.maxHp * 0.08, dmg * 0.10 * st.healMult));
     }
     if (!opts.noKb) {
       var kb = (isCrit ? 15 : 7) * (en.boss ? 0.30 : 1.0);
@@ -999,32 +1258,47 @@
   function handleKills(cw, floorY) {
     var flags = (host && host.getLife().flags) || {};
     var biome = activeBiome();
+    var wxId = activeWeatherId();
+    var wxClearMult = (wxId === "clear") ? (1 + 0.10 * weatherPowerMult()) : 1.0;
     var codexGoldMult = 1 + completedBestiaryActs() * 0.05;
-    var lootMult = (flags.blood_moon ? 2 : 1) * (flags.golden_hour ? 1.25 : 1) * codexGoldMult;
+    var lootMult = (flags.blood_moon ? 2 : 1) * (flags.golden_hour ? 1.25 : 1) * codexGoldMult * wxClearMult * ascGoldMult();
+    var xpMult = (flags.sheldon_awake ? 1.15 : 1.0) * wxClearMult * ascXpMult();
 
     for (var i = enemies.length - 1; i >= 0; i--) {
       if (enemies[i].hp <= 0) {
         var dead = enemies.splice(i, 1)[0];
         recordBestiaryKill(dead);
         trackBounty("kills", 1);
+        if (wxId !== "clear" && dd.stats) dd.stats.weatherKills = (dd.stats.weatherKills || 0) + 1;
         var dy = dead.y || floorY;
         var g = Math.round((dead.boss ? 110 : 18) * (1 + dd.depth * 0.5) * lootMult);
-        var xp = Math.round((dead.boss ? 120 : 22) * (1 + dd.depth * 0.35));
+        var xp = Math.round((dead.boss ? 120 : 22) * (1 + dd.depth * 0.35) * xpMult);
         dd.gold += g; dd.xp += xp;
         if (dead.boss) {
-          var bossShards = Math.round((8 + (hasTrait("gilded_compass") ? 2 : 0)) * (dd.eliteNext ? 2 : 1) * (flags.weekend_raid ? 1.5 : 1));
+          var routeMult = dd.juicedNext ? 3 : (dd.eliteNext ? 2 : 1);
+          var bossShards = Math.round((8 + (hasTrait("gilded_compass") ? 2 : 0)) * routeMult * (flags.weekend_raid ? 1.5 : 1));
           dd.shards += bossShards;
         }
 
+        // Reaper's Crown Uber: Overkill splashes 100% Shadowfire to remaining enemies!
+        if (hasUber("reapers_crown") && dead.overkill > 0 && enemies.length) {
+          fx.push({ kind: "burst", x: dead.x, y: dy - dead.sz, col: "#c084fc", ttl: 0.45 });
+          pushPop(dead.x, dy - 102, "☠ REAPER OVERKILL!", "#c084fc", 1.35, true);
+          for (var rk = 0; rk < enemies.length; rk++) {
+            damageEnemy(enemies[rk], dead.overkill, true, "#c084fc", floorY, { pierce: true, noSyn: true, src: "synergy" });
+          }
+        }
+
         // Crimson Oath heal on kill + Reaper Pennant Ult on kill
-        if (hasTrait("bloodforge")) hero.hp = Math.min(hero.maxHp, hero.hp + hero.maxHp * 0.12);
-        if (hasTrait("harvest_std")) hero.ult = Math.min(100, hero.ult + 18);
+        if (hasTrait("bloodforge")) hero.hp = Math.min(hero.maxHp, hero.hp + hero.maxHp * 0.12 * traitPotency("bloodforge") * heroStats().healMult);
+        if (hasTrait("harvest_std")) hero.ult = Math.min(100, hero.ult + 18 * traitPotency("harvest_std"));
 
         // Wildfire Signet spreads Burn on death!
         if (hasTrait("pyro_seal") && dead.burnT > 0 && enemies.length) {
+          var heatDur = (wxId === "heat") ? (1 + 0.25 * weatherPowerMult()) : 1.0;
           fx.push({ kind: "meteor", x: dead.x, y: dy - 12, ttl: 0.38 });
           pushPop(dead.x, dy - 78, "🔥 WILDFIRE SPREAD!", "#ff5733", 1.2, false);
-          for (var w = 0; w < enemies.length; w++) enemies[w].burnT = Math.max(enemies[w].burnT || 0, 5.0 * statusMult());
+          for (var w = 0; w < enemies.length; w++) enemies[w].burnT = Math.max(enemies[w].burnT || 0, 5.0 * statusMult() * heatDur);
         }
         // Fallen Sovereign (4pc): Cursed kills reset Hero swing CD & erupt in Shadowfire!
         if (dead.curseT > 0 && hasSetBonus("fallen_sovereign", 4)) {
@@ -1051,19 +1325,26 @@
           dd.bosses++;
           sfx("bossKill");
           trackBounty("bosses", 1);
-          if (dd.eliteNext) trackBounty("elite", 1);
+          if (dd.eliteNext || dd.juicedNext) trackBounty("elite", 1);
           dd.farmingGate = false;
           dd.lastWipeHint = "";
           var actM = null;
           var curAct = (biome && biome.act) || 1;
           for (var mi0 = 0; mi0 < (D.MOUNTS || []).length; mi0++) if (D.MOUNTS[mi0].act === curAct) actM = D.MOUNTS[mi0];
           if (actM && (!dd.collection || dd.collection.mounts.indexOf(actM.id) === -1)) {
-            var mChance = (curAct === 1 && (!dd.collection || dd.collection.mounts.length === 0)) ? 1.0 : (dd.eliteNext ? 0.55 : 0.35);
+            var mChance = (curAct === 1 && (!dd.collection || dd.collection.mounts.length === 0)) ? 1.0 : (dd.juicedNext ? 0.75 : (dd.eliteNext ? 0.55 : 0.35));
             if (Math.random() < mChance && unlockMount(actM.id)) {
               pushPop(cw * 0.5, floorY - 165, "✦ MOUNT COLLECTED: " + actM.name.toUpperCase() + "!", actM.col, 3.6, true);
             }
           }
+          // Rare Boss-Specific Uber Talent Drop (2% base, 4% Elite, 6% Juiced!)
+          var uPool = (D.UBER_TALENTS || []).filter(function (u) { return u.act === curAct && (dd.uberTalents || []).indexOf(u.id) === -1; });
+          if (uPool.length) {
+            var uChance = dd.juicedNext ? 0.06 : (dd.eliteNext ? 0.04 : 0.02);
+            if (Math.random() < uChance) unlockUber(uPool[0].id, false);
+          }
           dd.eliteNext = false;
+          dd.juicedNext = false;
           dd.activeBoon = null;
           var boonPool = D.BOONS || [];
           var offerBoon = boonPool[Math.floor(Math.random() * boonPool.length)] || null;
@@ -1081,6 +1362,7 @@
           pushPop(hero.x, floorY - 96, "LEVEL UP · LV." + dd.lvl, "#34d399", 2.0, true);
           needXp = dd.lvl * 85;
         }
+        checkUberAchievements(false);
       }
     }
 
@@ -1092,13 +1374,19 @@
         if (dd.stage > 3) {
           dd.stage = 1;
           dd.depth++;
-          if (dd.depth > dd.maxDepth) dd.maxDepth = dd.depth;
-          if (dd.depth > D.BIOMES.length * 5) {
+          var maxCap = D.BIOMES.length * 5;
+          if (dd.depth > maxCap) {
+            dd.maxDepth = maxCap;
             dd.ascension++;
             dd.depth = 1;
+            dd.wipedThisBiome = false;
             pushPop(cw * 0.5, floorY - 140, "★ ASCENSION TIER " + dd.ascension + " UNLOCKED! ★", "#fde047", 3.2, true);
+            checkUberAchievements(false);
+          } else {
+            if (dd.depth > dd.maxDepth) dd.maxDepth = dd.depth;
+            if ((dd.depth - 1) % 5 === 0) dd.wipedThisBiome = false;
           }
-          host.emitEvent("dungeon_floor", dd.depth);
+          host.emitEvent("dungeon_floor", dd.ascension * maxCap + dd.depth);
         }
       }
       hero.hp = Math.min(heroStats().maxHp, hero.hp + heroStats().maxHp * 0.32);
@@ -1112,12 +1400,14 @@
   function onHeroWipe(cw, floorY, killer) {
     hero.hp = heroStats().maxHp;
     hero.barrier = 0;
+    dd.wipedThisBiome = true;
     if (killer && killer.boss) {
       dd.farmingGate = true;
       dd.stage = 2;
       dd.lastWipeBoss = killer.name;
       var bt = D.BOSS_TRAITS[killer.bossTrait] || D.BOSS_TRAITS.berserker;
-      dd.lastWipeHint = bt.hint;
+      var bt2 = (Array.isArray(killer.bossTraits) && killer.bossTraits[1]) ? D.BOSS_TRAITS[killer.bossTraits[1]] : null;
+      dd.lastWipeHint = bt2 ? (bt.hint + " Also watch: " + bt2.label + ".") : bt.hint;
       pushPop(cw * 0.5, floorY - 125, "CAMPED AT BOSS GATE · AUTO-FARMING LOOT", "#f5d07a", 2.8, true);
     } else {
       dd.stage = 1;
@@ -1132,19 +1422,23 @@
     // Gilded Veil dodges every 4th enemy hit with an instant counter-crit!
     hero.hitsTaken++;
     if (hasTrait("phase") && (hero.hitsTaken % 4 === 0)) {
+      sfx("dodge");
       pushPop(hero.x, floorY - 96, "✨ DODGE COUNTER!", "#34d399", 1.2, false);
-      if (attacker) damageEnemy(attacker, heroStats().atk * 1.6, true, "#34d399", floorY, { pierce: true });
+      if (attacker) damageEnemy(attacker, heroStats().atk * 1.6 * traitPotency("phase"), true, "#34d399", floorY, { pierce: true });
       return;
     }
 
     var stanceTaken = getStance().takenMult || 1.0;
-    var dmg = rawDmg * stanceTaken * (hasTrait("bulwark_std") && attacker && attacker.boss ? 0.78 : 1.0);
+    var bulwarkMult = (hasTrait("bulwark_std") && attacker && attacker.boss) ? Math.max(0.55, 1 - 0.22 * traitPotency("bulwark_std")) : 1.0;
+    var anvilMult = (isSlam && hasUber("deepforge_anvil")) ? 0.70 : 1.0;
+    var dmg = rawDmg * stanceTaken * bulwarkMult * anvilMult;
     var blocked = 0;
     if (hero.barrier > 0) {
       blocked = Math.min(hero.barrier, dmg);
       hero.barrier -= blocked;
       dmg -= blocked;
-      if (isSlam && attacker && attacker.boss && !attacker.counterPopped) {
+      if (isSlam && attacker && attacker.boss && !attacker.counterPoppedSlam) {
+        attacker.counterPoppedSlam = true;
         attacker.counterPopped = true;
         pushPop(hero.x + 12, hero.y - 125, "✦ COUNTERED! SLAM BLOCKED", "#fde047", 1.7, true);
       }
@@ -1152,14 +1446,16 @@
 
     // Aegis Counter synergy whenever Barrier or Thorns absorbs a hit!
     if ((blocked > 0 || hasTrait("thorns")) && attacker) {
-      var synMult = (hasTrait("synergy_std") ? 1.65 : 1.0) * synBoonMult();
+      var synMult = (hasTrait("synergy_std") ? (1 + 0.65 * traitPotency("synergy_std")) : 1.0) * synBoonMult();
       if (hasTrait("thorns")) {
-        damageEnemy(attacker, rawDmg * 0.45 * synMult * wardMult(), false, "#f59e0b", floorY, { pierce: true, noKb: true });
+        var thornDmg = Math.max(rawDmg * 0.45, heroStats().atk * 0.65) * traitPotency("thorns") * synMult * wardMult();
+        damageEnemy(attacker, thornDmg, false, "#f59e0b", floorY, { pierce: true, noKb: true, noSfx: true });
         attacker.stunT = Math.max(attacker.stunT || 0, 0.75);
       }
       if (blocked > 0 && (dd.heroClass === "sunblade" || hasTrait("thorns"))) {
         sfx("nova");
         trackBounty("synergies", 1);
+        if (dd.stats) dd.stats.synergies = (dd.stats.synergies || 0) + 1;
         fx.push({ kind: "wave", x: hero.x + 26, y: floorY - 30, col: "#fde047", ttl: 0.38 });
         pushPop(hero.x + 12, floorY - 105, "🛡 AEGIS COUNTER!", "#fde047", 1.25, false);
         for (var c = 0; c < enemies.length; c++) {
@@ -1168,8 +1464,10 @@
       }
     }
 
-    if (hasTrait("ember_mail") && attacker && !attacker.boss) {
-      attacker.burnT = Math.max(attacker.burnT || 0, 4.0 * statusMult());
+    // Cinder Mail burns ALL melee attackers including bosses!
+    if (hasTrait("ember_mail") && attacker) {
+      var heatDur = (activeWeatherId() === "heat") ? (1 + 0.25 * weatherPowerMult()) : 1.0;
+      attacker.burnT = Math.max(attacker.burnT || 0, 4.0 * statusMult() * traitPotency("ember_mail") * heatDur);
     }
 
     if (dmg > 0) {
@@ -1178,11 +1476,14 @@
       if (isSlam) {
         hitStopT = Math.max(hitStopT, 0.048);
         sfx("slamHit");
+      } else {
+        sfx("enemyHit");
       }
       hero.ult = Math.min(100, hero.ult + (isSlam ? 18 : 8));
       spawnSparks(hero.x + 8, floorY - 34, "#dc2626", isSlam ? 10 : 4, -1);
-      pushPop(hero.x - 10, floorY - 82, (isSlam ? "SLAM -" : "-") + Math.round(dmg), "#ff453a", isSlam ? 1.25 : 0.75, !!isSlam);
+      pushPop(hero.x - 10, floorY - 82, (isSlam ? "SLAM -" : "-") + fmtNum(dmg), "#ff453a", isSlam ? 1.25 : 0.75, !!isSlam);
     } else if (blocked > 0) {
+      sfx("block");
       pushPop(hero.x - 10, floorY - 82, "BLOCKED!", "#fde047", 0.9, false);
     }
 
@@ -1208,6 +1509,60 @@
     projs.push(p);
   }
 
+  // Shared Weapon Trait & Boon on-hit procs (fixes Grovewarden missing Burn/Cleave/Chain/Freeze!)
+  function applyHeroWeaponProcs(trg, dmg, isCrit, astralHit, floorY) {
+    if (!trg) return;
+    var fEy = trg.y || floorY;
+    var wxId = activeWeatherId();
+    var wxPow = weatherPowerMult();
+    var frostBoost = (wxId === "frost") ? (1 + 0.25 * wxPow) : 1.0;
+    var heatBoost = (wxId === "heat") ? (1 + 0.25 * wxPow) : 1.0;
+    var stormBoost = (wxId === "storm") ? (1 + 0.30 * wxPow) : 1.0;
+
+    if (hasTrait("cinderbrand")) {
+      trg.burnT = Math.max(trg.burnT || 0, 5.0 * statusMult() * traitPotency("cinderbrand") * heatBoost);
+      fx.push({ kind: "meteor", x: trg.x, y: fEy - 12, ttl: 0.24 });
+    }
+    if (dd.activeBoon === "frost_strikes" && (hero.hitCount % 3 === 0)) {
+      trg.chillT = Math.max(trg.chillT || 0, 4.0 * statusMult() * frostBoost);
+      trg.stunT = Math.max(trg.stunT || 0, 1.5 * frostBoost);
+      pushPop(trg.x, fEy - 96, "❄ RIME FREEZE!", "#38bdf8", 1.1, false);
+    }
+    if (hasTrait("frostfang")) {
+      trg.chillT = Math.max(trg.chillT || 0, 4.0 * statusMult() * traitPotency("frostfang") * frostBoost);
+      trg.freezeStacks = (trg.freezeStacks || 0) + 1;
+      spawnSparks(trg.x, fEy - trg.sz, "#38bdf8", 3, 1);
+      if (trg.freezeStacks >= 4) {
+        trg.freezeStacks = 0;
+        trg.stunT = Math.max(trg.stunT || 0, 1.8 * frostBoost);
+        fx.push({ kind: "burst", x: trg.x, y: fEy - trg.sz, col: "#38bdf8", ttl: 0.32 });
+        pushPop(trg.x, fEy - 88, "❄ FROZEN!", "#38bdf8", 1.1, false);
+      }
+    }
+    if (hasTrait("siegebreaker")) {
+      trg.shredT = Math.max(trg.shredT || 0, 5.0 * traitPotency("siegebreaker"));
+      fx.push({ kind: "burst", x: trg.x, y: fEy - trg.sz, col: "#fb923c", ttl: 0.28 });
+    }
+    if (astralHit) pushPop(trg.x, fEy - 96, "★ ASTRAL PIERCE!", "#38bdf8", 1.0, false);
+    if (hasTrait("cleave") && enemies.length > 1) {
+      fx.push({ kind: "wave", x: trg.x - 24, y: fEy - 38, col: "#f5d07a", ttl: 0.26 });
+      for (var cl = 0; cl < enemies.length; cl++) {
+        if (enemies[cl] === trg) continue;
+        damageEnemy(enemies[cl], dmg * 0.58 * traitPotency("cleave"), false, "#f5d07a", floorY, { noSfx: true });
+      }
+    }
+    if (isCrit && (hasTrait("storm_arc") || hasUber("stormcaller_eye")) && enemies.length > 1) {
+      var prevX = trg.x, prevY = fEy - 36, arcs = 0;
+      for (var sa = 0; sa < enemies.length && arcs < 2; sa++) {
+        if (enemies[sa] === trg) continue;
+        var e2y = (enemies[sa].y || floorY) - 36;
+        fx.push({ kind: "chain", x1: prevX, y1: prevY, x2: enemies[sa].x, y2: e2y, col: "#34d399", ttl: 0.24 });
+        damageEnemy(enemies[sa], dmg * 0.65 * traitPotency("storm_arc") * stormBoost, false, "#34d399", floorY, { pierce: true, noSfx: true });
+        prevX = enemies[sa].x; prevY = e2y; arcs++;
+      }
+    }
+  }
+
   function triggerClassFinisher(cls, st, floorY) {
     if (!enemies.length) return;
     var tgt = enemies[0];
@@ -1225,26 +1580,28 @@
       pushPop(hero.x + hero.dashX + 12, hero.y + hero.dashY - 112, cls.finisher + "!", "#f5d07a", 1.1, false);
       for (var i = 0; i < enemies.length; i++) {
         enemies[i].shredT = Math.max(enemies[i].shredT || 0, 6.0);
-        damageEnemy(enemies[i], st.atk * 1.5, true, "#f5d07a", floorY, { pierce: true });
+        damageEnemy(enemies[i], st.atk * 1.5, true, "#f5d07a", floorY, { pierce: true, breaksArmor: true });
       }
     } else if (cls.id === "dawnweaver") {
       pushPop(hero.x + 24, hero.y - 112, cls.finisher + "!", "#34d399", 1.1, false);
       var px = hero.x + 26, py = hero.y - 48;
+      var stormBoost = (activeWeatherId() === "storm") ? (1 + 0.30 * weatherPowerMult()) : 1.0;
       for (var j = 0; j < Math.min(3, enemies.length); j++) {
         var ejy = enemies[j].y || floorY;
         fx.push({ kind: "chain", x1: px, y1: py, x2: enemies[j].x, y2: ejy - enemies[j].sz, col: "#34d399", ttl: 0.28 });
-        damageEnemy(enemies[j], st.atk * (1.58 - j * 0.22), true, "#34d399", floorY, { pierce: true });
+        damageEnemy(enemies[j], st.atk * (1.58 - j * 0.22) * stormBoost, true, "#34d399", floorY, { pierce: true });
         px = enemies[j].x; py = ejy - enemies[j].sz;
       }
     } else if (cls.id === "grovewarden") {
       pushPop(hero.x + 24, hero.y - 112, cls.finisher + "!", "#d4af37", 1.1, false);
+      var fBoost = (activeWeatherId() === "frost") ? (1 + 0.25 * weatherPowerMult()) : 1.0;
       for (var k = 0; k < 3; k++) {
         var tk = enemies[k % enemies.length];
         var kv = aimProjVel(hero.x + 22, hero.y - 46, tk.x, (tk.y || floorY) - 42, 740 + k * 35);
         spawnProj({
           kind: "arrow", fromEnemy: false, x: hero.x + 22 - k * 10, y: hero.y - 46 + (k - 1) * 7,
           vx: kv.vx, vy: kv.vy, dmg: st.atk * 0.74, col: "#34d399", crit: k === 0,
-          chill: 5.0 * statusMult(), pierce: true, ttl: 1.4
+          chill: 5.0 * statusMult() * fBoost, pierce: true, ttl: 1.4
         });
       }
     } else {
@@ -1256,7 +1613,7 @@
           kind: "soul", fromEnemy: false, x: hero.x + 20, y: hero.y - 48 + s * 14,
           vx: sv.vx, vy: sv.vy + (s === 0 ? -45 : 45), ty: (ts.y || floorY) - 40,
           dmg: st.atk * 0.94, col: "#c084fc", crit: true,
-          curse: 6.0, leech: 0.16, pierce: true, ttl: 1.6
+          curse: 6.0, leech: 0.16 * st.healMult, pierce: true, ttl: 1.6
         });
       }
     }
@@ -1292,12 +1649,13 @@
       for (var i = 0; i < enemies.length; i++) {
         enemies[i].stunT = Math.max(enemies[i].stunT, 2.0);
         enemies[i].shredT = Math.max(enemies[i].shredT, 7.0);
-        damageEnemy(enemies[i], st.atk * 3.1, true, "#fde047", floorY, { pierce: true, noUlt: true });
+        damageEnemy(enemies[i], st.atk * 3.1, true, "#fde047", floorY, { pierce: true, breaksArmor: true, noUlt: true });
       }
     } else if (cls.id === "dawnweaver") {
+      var sBoost = (activeWeatherId() === "storm") ? (1 + 0.30 * weatherPowerMult()) : 1.0;
       for (var j = 0; j < enemies.length; j++) {
         fx.push({ kind: "smite", x: enemies[j].x, y: enemies[j].y || floorY, col: "#34d399", ttl: 0.38 });
-        damageEnemy(enemies[j], st.atk * 3.4, true, "#34d399", floorY, { pierce: true, noUlt: true });
+        damageEnemy(enemies[j], st.atk * 3.4 * sBoost, true, "#34d399", floorY, { pierce: true, noUlt: true });
       }
     } else if (cls.id === "grovewarden") {
       for (var k = 0; k < 6; k++) {
@@ -1316,7 +1674,19 @@
         damageEnemy(enemies[m], st.atk * 2.9, true, "#f59e0b", floorY, { pierce: true, noUlt: true });
         fx.push({ kind: "burst", x: enemies[m].x, y: (enemies[m].y || floorY) - enemies[m].sz, col: "#c084fc", ttl: 0.45 });
       }
-      hero.hp = Math.min(hero.maxHp, hero.hp + hero.maxHp * 0.30);
+      hero.hp = Math.min(hero.maxHp, hero.hp + hero.maxHp * 0.30 * st.healMult);
+    }
+    // Astral Conduit Uber: Hero Ultimates call down a free Sunfire Meteor on every enemy!
+    if (hasUber("astral_conduit") && enemies.length) {
+      for (var ac = 0; ac < enemies.length; ac++) {
+        var amty = (enemies[ac].y || floorY) - 10;
+        spawnProj({
+          kind: "meteor_rock", fromEnemy: false,
+          x: enemies[ac].x - 130, y: 18 - ac * 20, tx: enemies[ac].x, ty: amty,
+          vx: 380, vy: (amty - 18) / 0.42,
+          dmg: st.atk * 2.2, col: "#38bdf8", burn: 6.0 * statusMult(), pierce: true, src: "synergy", ttl: 0.80
+        });
+      }
     }
     // Sunspire Regalia (4pc): Hero Ultimate triggers both Companions immediately!
     if (hasSetBonus("sunspire_regalia", 4) && enemies.length) {
@@ -1334,7 +1704,7 @@
     var target = enemies[0];
     var ty = target.y || floorY;
     if (comp.id === "dawnpriestess") {
-      var heal = Math.round(hero.maxHp * 0.18);
+      var heal = Math.round(hero.maxHp * 0.18 * (st.healMult || 1.0));
       hero.hp = Math.min(hero.maxHp, hero.hp + heal);
       hero.barrier = Math.max(hero.barrier, Math.round(hero.maxHp * 0.30 * wardMult()));
       fx.push({ kind: "burst", x: hero.x, y: hero.y - 44, col: "#fde047", ttl: 0.36 });
@@ -1345,16 +1715,17 @@
       spawnProj({
         kind: "keg", fromEnemy: false, x: ax + 14, y: ay - 36, ty: ty - 10,
         vx: kvx, vy: kvy, dmg: st.atk * 0.95, col: "#fb923c",
-        burn: 6.0 * statusMult(), shred: 6.0, pierce: true, noUlt: true, src: "comp", ttl: 1.8
+        burn: 6.0 * statusMult(), shred: 6.0, pierce: true, breaksArmor: true, noUlt: true, src: "comp", ttl: 1.8
       });
     } else if (comp.id === "frostbow") {
+      var fBoost = (activeWeatherId() === "frost") ? (1 + 0.25 * weatherPowerMult()) : 1.0;
       for (var r = 0; r < 2; r++) {
         var rt = enemies[r % enemies.length];
         var rv = aimProjVel(ax + 10, ay - 38, rt.x, (rt.y || floorY) - 42, 620);
         spawnProj({
           kind: "arrow", fromEnemy: false, x: ax + 10, y: ay - 38 + r * 8,
           vx: rv.vx, vy: rv.vy, dmg: st.atk * 0.58, col: "#38bdf8", crit: r === 0,
-          chill: 5.5 * statusMult(), freezeSwarmer: true, pierce: true, noUlt: true, src: "comp", ttl: 1.5
+          chill: 5.5 * statusMult() * fBoost, freezeSwarmer: true, pierce: true, noUlt: true, src: "comp", ttl: 1.5
         });
       }
     } else {
@@ -1367,17 +1738,28 @@
         curse: 7.0, pierce: true, noUlt: true, src: "comp", ttl: 1.6
       });
     }
+    // Heart of the Shroud Uber: Companion casts heal Hero 8% & launch a homing Emerald Shard!
+    if (hasUber("heart_of_shroud")) {
+      hero.hp = Math.min(hero.maxHp, hero.hp + hero.maxHp * 0.08 * (st.healMult || 1.0));
+      var hv = aimProjVel(ax + 12, ay - 38, target.x, ty - 42, 680);
+      spawnProj({
+        kind: "arrow", fromEnemy: false, x: ax + 12, y: ay - 38,
+        vx: hv.vx, vy: hv.vy, dmg: st.atk * 0.90, col: "#34d399", crit: true,
+        pierce: true, noUlt: true, src: "synergy", ttl: 1.4
+      });
+    }
   }
 
   function castAction(act) {
     var sz = host.getSize();
     var floorY = sz.h - 82;
     var st = heroStats();
-    var cdScale = (hasSetBonus("celestial_crown", 2) ? 0.70 : 1.0) * (dd.stance === "arcane" ? 0.80 : 1.0);
+    var cdScale = (hasSetBonus("celestial_crown", 2) ? 0.70 : 1.0) * (dd.stance === "arcane" ? 0.80 : 1.0) * (hasUber("chronoweaver_glass") ? 0.75 : 1.0);
 
     if (act === "sunfire" && sunfireCd <= 0 && enemies.length) {
       sunfireCd = 24.0 * cdScale;
       if (hasSetBonus("celestial_crown", 4)) hero.astralCharges = 3;
+      var heatDmg = (activeWeatherId() === "heat") ? (1 + 0.25 * weatherPowerMult()) : 1.0;
       for (var i = 0; i < enemies.length; i++) {
         var mty = (enemies[i].y || floorY) - 10;
         spawnProj({
@@ -1385,7 +1767,7 @@
           x: enemies[i].x - 150, y: 18 - i * 24,
           tx: enemies[i].x, ty: mty,
           vx: 360, vy: (mty - 18) / 0.44,
-          dmg: st.atk * 2.4, col: "#ff5733", burn: 6.0 * statusMult(), pierce: true, ttl: 0.80
+          dmg: st.atk * 2.4 * heatDmg, col: "#ff5733", burn: 6.0 * statusMult() * heatDmg, pierce: true, ttl: 0.80
         });
       }
     } else if (act === "orbital" && orbitalCd <= 0 && enemies.length) {
@@ -1397,7 +1779,7 @@
       for (var j = 0; j < enemies.length; j++) {
         enemies[j].shredT = Math.max(enemies[j].shredT || 0, 6.0);
         enemies[j].stunT = Math.max(enemies[j].stunT || 0, 1.3);
-        damageEnemy(enemies[j], dmg, true, "#34d399", floorY, { pierce: true });
+        damageEnemy(enemies[j], dmg, true, "#34d399", floorY, { pierce: true, breaksArmor: true });
         fx.push({ kind: "orbital", x: enemies[j].x, y: enemies[j].y || floorY, ttl: 0.65 });
         spawnSparks(enemies[j].x, (enemies[j].y || floorY) - 14, "#34d399", 6, 0);
       }
@@ -1446,18 +1828,42 @@
   }
 
   function applyAutoCounter() {
+    ensureTalents();
     var info = getBossCounterInfo();
-    var bt = info.bt;
+    var traitsToCounter = [info.bt];
+    if (info.bt2) traitsToCounter.push(info.bt2);
     var swapped = [];
-    if (bt && bt.counterComps && bt.counterComps.length) {
-      var want = bt.counterComps[0];
-      if (!hasCompanion(want)) {
-        if (dd.companions.length >= 2) dd.companions.shift();
-        dd.companions.push(want);
-        swapped.push(getCompanion(want).shortName);
+    for (var ti = 0; ti < traitsToCounter.length; ti++) {
+      var bt = traitsToCounter[ti];
+      if (!bt) continue;
+      // 1. Slot an unlocked counter Talent if available!
+      var cTraits = bt.counterTraits || [];
+      for (var ct = 0; ct < cTraits.length; ct++) {
+        var tid = cTraits[ct];
+        if (dd.talents && dd.talents[tid]) {
+          for (var slI = 0; slI < D.GEAR_SLOTS.length; slI++) {
+            var sl = D.GEAR_SLOTS[slI];
+            var found = (D.TRAITS[sl] || []).some(function (t0) { return t0.id === tid; });
+            if (found && dd.equippedTalents[sl] !== tid) {
+              dd.equippedTalents[sl] = tid;
+              swapped.push(getTrait(sl, tid).short);
+              break;
+            }
+          }
+          break;
+        }
+      }
+      // 2. Also slot a counter Companion!
+      if (bt.counterComps && bt.counterComps.length) {
+        var want = bt.counterComps[0];
+        if (!hasCompanion(want)) {
+          if (dd.companions.length >= 2) dd.companions.shift();
+          dd.companions.push(want);
+          swapped.push(getCompanion(want).shortName);
+        }
       }
     }
-    if (info.biome && info.biome.boss && info.biome.boss.trait === "berserker" && dd.stance === "fury") {
+    if (info.traitKeys.indexOf("berserker") !== -1 && dd.stance === "fury") {
       dd.stance = "bastion";
       swapped.push("BASTION");
     }
@@ -1466,7 +1872,7 @@
     persist();
     updateHud();
     renderScout();
-    if (drawerOpen && drawerTab === "party") renderDrawer();
+    if (drawerOpen && (drawerTab === "party" || drawerTab === "talents")) renderDrawer();
   }
 
   function renderScout() {
@@ -1474,10 +1880,17 @@
     var info = getBossCounterInfo();
     var bm = info.biome;
     var bt = info.bt;
+    var bt2 = info.bt2;
     var bossSpr = (bm && bm.boss && bm.boss.sprite) || (D.ENEMY_SPRITES && D.ENEMY_SPRITES.boss);
     var statusHtml = info.countered
       ? '<span class="dd-scout-ok">✓ COUNTERED BY YOUR CURRENT BUILD</span>'
-      : '<span class="dd-scout-warn">⚠ NO COUNTER EQUIPPED — TAP BELOW TO SWAP</span>';
+      : '<span class="dd-scout-warn">⚠ UNCOUNTERED TRAIT — TAP AUTO-COUNTER OR OPEN TALENTS</span>';
+    var trait2Badge = bt2
+      ? (' <span class="dd-scout-trait" style="border-color:' + bt2.col + ';color:' + bt2.col + '">' + bt2.ico + ' ' + bt2.label + '</span>')
+      : '';
+    var rule2Html = bt2
+      ? ('<div class="dd-scout-rule"><b>2ND TRAIT (T3+):</b> ' + host.escapeHtml(bt2.shortRule) + ' <i>(' + host.escapeHtml(bt2.counterLabel) + ')</i></div>')
+      : '';
     scoutEl.innerHTML =
       '<div class="dd-scout-card">' +
         '<div class="dd-scout-art"><img src="' + bossSpr + '" alt="" /></div>' +
@@ -1485,14 +1898,16 @@
           '<div class="dd-scout-head">' +
             '<span class="dd-scout-name">' + host.escapeHtml(bm.boss.name) + '</span>' +
             '<span class="dd-scout-trait" style="border-color:' + bt.col + ';color:' + bt.col + '">' + bt.ico + ' ' + bt.label + '</span>' +
+            trait2Badge +
           '</div>' +
           '<div class="dd-scout-rule">' + host.escapeHtml(bt.shortRule) + '</div>' +
           '<div class="dd-scout-how"><b>BEST COUNTERS:</b> ' + host.escapeHtml(bt.counterLabel) + '</div>' +
+          rule2Html +
           '<div class="dd-scout-foot">' +
             statusHtml +
             '<div class="dd-scout-btns">' +
               '<button class="dd-act-btn gold" data-sc="autocounter">⚡ AUTO-COUNTER</button>' +
-              '<button class="dd-act-btn" data-sc="party">OPEN PARTY</button>' +
+              '<button class="dd-act-btn" data-sc="talents">TALENTS</button>' +
               '<button class="dd-act-btn ghost" data-sc="close">✕</button>' +
             '</div>' +
           '</div>' +
@@ -1502,10 +1917,10 @@
       e.stopPropagation();
       applyAutoCounter();
     });
-    scoutEl.querySelector("[data-sc='party']").addEventListener("click", function (e) {
+    scoutEl.querySelector("[data-sc='talents']").addEventListener("click", function (e) {
       e.stopPropagation();
       toggleScout(false);
-      drawerTab = "party";
+      drawerTab = "talents";
       toggleDrawer(true);
     });
     scoutEl.querySelector("[data-sc='close']").addEventListener("click", function (e) {
@@ -1514,13 +1929,31 @@
     });
   }
 
+  function resolveCrossroadsAutoChoice() {
+    var ord = dd.crossroadsOrder || "boon";
+    if (ord === "elite") return "elite";
+    if (ord === "elite_safe") return dd.wipedThisBiome ? "boon" : "elite";
+    return "boon";
+  }
+
   function pickCrossroads(choice) {
     if (!crossroads) return;
-    if (choice === "elite") {
+    if (choice === "juiced") {
+      var jCost = juiceCost();
+      if (dd.gold < jCost) return;
+      dd.gold -= jCost;
+      dd.juicedNext = true;
+      dd.eliteNext = true;
+      dd.activeBoon = null;
+      sfx("nova");
+      pushPop(480, 175, "💰 JUICED GAUNTLET · +100% HP · 3x SHARDS & MYTHIC SET!", "#fde047", 2.6, true);
+    } else if (choice === "elite") {
+      dd.juicedNext = false;
       dd.eliteNext = true;
       dd.activeBoon = null;
       pushPop(480, 175, "⚔ ELITE GAUNTLET ACTIVE · 2x SHARDS + SET DROP!", "#ef4444", 2.4, true);
     } else if (crossroads.boon) {
+      dd.juicedNext = false;
       dd.eliteNext = false;
       dd.activeBoon = crossroads.boon.id;
       pushPop(480, 175, crossroads.boon.ico + " BOON: " + crossroads.boon.name.toUpperCase() + "!", crossroads.boon.col, 2.4, true);
@@ -1535,16 +1968,39 @@
     if (!crossEl) return;
     if (!crossroads) { crossEl.classList.add("hidden"); return; }
     var bn = crossroads.boon || D.BOONS[0];
+    var jCost = juiceCost();
+    var canJuice = dd.gold >= jCost;
+    var orders = D.CROSSROADS_ORDERS || [{ id: "boon", label: "AUTO: BOON" }];
+    var curOrd = orders[0];
+    for (var oi = 0; oi < orders.length; oi++) if (orders[oi].id === dd.crossroadsOrder) curOrd = orders[oi];
+    var autoTarget = resolveCrossroadsAutoChoice() === "elite" ? "ELITE" : "BOON";
     crossEl.classList.remove("hidden");
     crossEl.innerHTML =
-      '<div class="dd-cross-head"><span>CROSSROADS · CHOOSE NEXT BIOME ROUTE</span><small class="dd-cross-cd">AUTO-PICKS BOON IN ' + Math.ceil(crossroads.ttl) + 'S</small></div>' +
+      '<div class="dd-cross-head">' +
+        '<span>CROSSROADS · CHOOSE NEXT BIOME ROUTE</span>' +
+        '<div class="dd-cross-right">' +
+          '<button class="dd-cross-ord" data-cr="order" title="Standing AFK Order">' + curOrd.label + '</button>' +
+          '<small class="dd-cross-cd">AUTO-' + autoTarget + ' IN ' + Math.ceil(crossroads.ttl) + 'S</small>' +
+        '</div>' +
+      '</div>' +
       '<div class="dd-cross-bar"><div class="dd-cross-fill" style="width:100%"></div></div>' +
-      '<div class="dd-cross-opts">' +
-        '<button class="dd-cross-btn elite" data-cr="elite"><b>⚔ ELITE GAUNTLET</b><span>+50% Enemy HP · Guaranteed Set Piece & 2x Boss Shards</span></button>' +
+      '<div class="dd-cross-opts three">' +
+        '<button class="dd-cross-btn elite" data-cr="elite"><b>⚔ ELITE GAUNTLET</b><span>+50% HP · Set Drop &amp; 2x Shards</span></button>' +
+        '<button class="dd-cross-btn juiced' + (canJuice ? "" : " muted") + '" data-cr="juiced"><b>💰 JUICE (' + fmtNum(jCost) + 'G)</b><span>+100% HP · Mythic Set, 3x Shards &amp; 3x Uber Odds</span></button>' +
         '<button class="dd-cross-btn boon" data-cr="boon"><b>' + bn.ico + ' ' + bn.name.toUpperCase() + '</b><span>' + host.escapeHtml(bn.desc) + '</span></button>' +
       '</div>';
     crossEl.querySelector("[data-cr='elite']").addEventListener("click", function (e) { e.stopPropagation(); pickCrossroads("elite"); });
+    crossEl.querySelector("[data-cr='juiced']").addEventListener("click", function (e) { e.stopPropagation(); pickCrossroads("juiced"); });
     crossEl.querySelector("[data-cr='boon']").addEventListener("click", function (e) { e.stopPropagation(); pickCrossroads("boon"); });
+    crossEl.querySelector("[data-cr='order']").addEventListener("click", function (e) {
+      e.stopPropagation();
+      var idx = 0;
+      for (var k = 0; k < orders.length; k++) if (orders[k].id === dd.crossroadsOrder) idx = k;
+      dd.crossroadsOrder = orders[(idx + 1) % orders.length].id;
+      sfx("click");
+      persist();
+      renderCrossroads();
+    });
   }
 
   function toggleDrawer(show) {
@@ -1591,14 +2047,16 @@
           var it = dd.gear[slot];
           var rar = D.RARITIES[it.rarity || 0] || D.RARITIES[0];
           var itSet = it.setId ? getSetById(it.setId) : null;
-          var isCtr = isTraitBossCounter(it.trait);
+          var slTrait = activeSlotTrait(slot);
+          var slTemp = (dd.slotTemper && dd.slotTemper[slot]) || 0;
+          var isCtr = isTraitBossCounter(slTrait);
           var isSel = selGear.kind === "eq" && selGear.key === slot;
           var btn = document.createElement("button");
           btn.className = "dd-medallion pos-" + slot + (isSel ? " selected" : "") + (isCtr ? " boss-ctr" : "");
           btn.style.borderColor = rar.col;
-          btn.innerHTML = itemIconHtml(it, rar.col) +
+          btn.innerHTML = itemIconHtml({ slot: slot, trait: slTrait }, rar.col) +
             (itSet ? '<span class="dd-set-pip" style="background:' + itSet.col + '" title="' + itSet.name + '"></span>' : '') +
-            (it.temper ? '<span class="dd-med-pip">+' + it.temper + '</span>' : '');
+            (slTemp ? '<span class="dd-med-pip">+' + slTemp + '</span>' : '');
           btn.addEventListener("click", function (e) {
             e.stopPropagation();
             selGear = { kind: "eq", key: slot };
@@ -1650,7 +2108,8 @@
           }
           var rar = D.RARITIES[it.rarity || 1] || D.RARITIES[1];
           var itSet = it.setId ? getSetById(it.setId) : null;
-          var diff = itemEffPower(it) - itemEffPower(dd.gear[it.slot]);
+          // Compare honest base power (slot temper transfers automatically on equip!)
+          var diff = (it.pwr || 0) - ((dd.gear[it.slot] && dd.gear[it.slot].pwr) || 0);
           var dCls = diff > 0 ? "up" : (diff < 0 ? "down" : "even");
           var dSym = diff > 0 ? "▲" : (diff < 0 ? "▼" : "•");
           var isSel = selGear.kind === "sat" && selGear.key === idx;
@@ -1707,14 +2166,16 @@
       var curIt = selGear.kind === "sat" ? dd.satchel[selGear.key] : dd.gear[selGear.key];
       if (curIt) {
         var cRar = D.RARITIES[curIt.rarity || 0] || D.RARITIES[0];
-        var cTr = getTrait(curIt.slot, curIt.trait);
+        var cSlotTemp = (dd.slotTemper && dd.slotTemper[curIt.slot]) || 0;
+        var activeTrId = selGear.kind === "eq" ? activeSlotTrait(curIt.slot) : curIt.trait;
+        var cTr = getTrait(curIt.slot, activeTrId);
         var cSet = curIt.setId ? getSetById(curIt.setId) : null;
-        var pwr = itemEffPower(curIt);
-        var pwrHtml = '<span>PWR ' + pwr + '</span>';
+        var pwr = itemEffPower(curIt, true);
+        var pwrHtml = '<span>PWR ' + fmtNum(pwr) + '</span>';
         if (selGear.kind === "sat") {
-          var delta = pwr - itemEffPower(dd.gear[curIt.slot]);
+          var delta = itemEffPower(curIt, true) - itemEffPower(dd.gear[curIt.slot], true);
           if (delta !== 0) {
-            pwrHtml += '<span class="' + (delta > 0 ? "up" : "down") + '">' + (delta > 0 ? ("+" + delta + " ▲") : (delta + " ▼")) + '</span>';
+            pwrHtml += '<span class="' + (delta > 0 ? "up" : "down") + '">' + (delta > 0 ? ("+" + fmtNum(delta) + " ▲") : ("-" + fmtNum(Math.abs(delta)) + " ▼")) + '</span>';
           }
         }
         var setLineHtml = "";
@@ -1727,13 +2188,14 @@
               '<span class="' + (eqCnt >= 4 ? "lit" : "") + '">(4) ' + cSet.bonus4 + '</span>' +
             '</div>';
         }
-        var ctrBadge = isTraitBossCounter(curIt.trait) ? '<span class="dd-ctr-pill">✓ COUNTERS BOSS</span>' : '';
+        var ctrBadge = isTraitBossCounter(activeTrId) ? '<span class="dd-ctr-pill">✓ COUNTERS BOSS</span>' : '';
+        var rankLbl = " R" + traitRank(activeTrId);
         insp.innerHTML =
           '<div class="dd-insp-top">' +
-            '<span class="dd-insp-title" style="color:' + cRar.col + '">' + host.escapeHtml(curIt.name) + (curIt.temper ? (" +" + curIt.temper) : "") + '</span>' +
+            '<span class="dd-insp-title" style="color:' + cRar.col + '">' + host.escapeHtml(curIt.name) + (selGear.kind === "eq" && cSlotTemp ? (" +" + cSlotTemp) : "") + '</span>' +
             '<span class="dd-insp-pwr">' + ctrBadge + pwrHtml + '</span>' +
           '</div>' +
-          '<div class="dd-insp-trait"><b style="color:' + cTr.col + '">✦ ' + cTr.name + '</b><span>' + cTr.desc + '</span></div>' +
+          '<div class="dd-insp-trait"><b style="color:' + cTr.col + '">✦ ' + cTr.name + rankLbl + '</b><span>' + cTr.desc + '</span></div>' +
           setLineHtml;
 
         var rfCost = reforgeCost();
@@ -1744,8 +2206,7 @@
           var sIdx = selGear.key;
           var salGain = (curIt.rarity || 1) + 2;
           acts.innerHTML =
-            '<button class="dd-act-btn" data-do="eq">EQUIP</button>' +
-            '<button class="dd-act-btn gold' + (canRf ? "" : " muted") + '" data-do="rf">REFORGE · ' + rfCost + 'G</button>' +
+            '<button class="dd-act-btn" data-do="eq">EQUIP (KEEPS +' + cSlotTemp + ')</button>' +
             '<button class="dd-act-btn ghost" data-do="sal">SALVAGE +' + salGain + '</button>' +
             (dd.satchel.length > 1 ? '<button class="dd-act-btn ghost" data-do="sal_all">CLEAR</button>' : '');
           acts.querySelector("[data-do='eq']").addEventListener("click", function (e) {
@@ -1753,10 +2214,12 @@
             var prev = dd.gear[curIt.slot];
             dd.gear[curIt.slot] = curIt;
             if (curIt.setId) unlockTransmog(curIt.setId);
+            if (curIt.trait) grantTalentCopy(curIt.slot, curIt.trait, true);
             dd.satchel.splice(sIdx, 1);
             if (prev) dd.satchel.push(prev);
             selGear = { kind: "eq", key: curIt.slot };
             hero.hp = heroStats().maxHp;
+            sfx("click");
             persist(); renderDrawer(); updateHud();
           });
           acts.querySelector("[data-do='sal']").addEventListener("click", function (e) {
@@ -1780,38 +2243,35 @@
             });
           }
         } else {
-          var tCost = 4 + (curIt.temper || 0) * 3;
+          var tCost = 4 + cSlotTemp * 3;
+          var nextIsMw = ((cSlotTemp + 1) % 4 === 0);
           var canT = dd.shards >= tCost;
           acts.innerHTML =
-            '<button class="dd-act-btn' + (canT ? "" : " muted") + '" data-do="tmp">TEMPER +14% · ' + tCost + ' SHARDS</button>' +
-            '<button class="dd-act-btn gold' + (canRf ? "" : " muted") + '" data-do="rf">REFORGE · ' + rfCost + 'G</button>';
+            '<button class="dd-act-btn' + (canT ? (nextIsMw ? " gold" : "") : " muted") + '" data-do="tmp">' + (nextIsMw ? "★ MASTERWORK +25%" : "TEMPER SLOT +14%") + ' · ' + tCost + '✦</button>' +
+            '<button class="dd-act-btn gold" data-do="tal">SWAP TALENT</button>';
           acts.querySelector("[data-do='tmp']").addEventListener("click", function (e) {
             e.stopPropagation();
             if (dd.shards < tCost) return;
             dd.shards -= tCost;
-            curIt.temper = (curIt.temper || 0) + 1;
+            ensureTalents();
+            dd.slotTemper[curIt.slot] = cSlotTemp + 1;
+            curIt.temper = dd.slotTemper[curIt.slot];
             hero.hp = heroStats().maxHp;
-            sfx("click");
+            if (nextIsMw) {
+              sfx("levelUp");
+              pushPop(480, 165, "★ MASTERWORK +" + dd.slotTemper[curIt.slot] + " (" + D.SLOT_LABELS[curIt.slot] + ")!", "#fde047", 2.2, true);
+            } else {
+              sfx("click");
+            }
             trackBounty("forge", 1);
+            checkUberAchievements(false);
             persist(); renderDrawer(); updateHud();
           });
-        }
-        var rfBtn = acts.querySelector("[data-do='rf']");
-        if (rfBtn) {
-          rfBtn.addEventListener("click", function (e) {
+          acts.querySelector("[data-do='tal']").addEventListener("click", function (e) {
             e.stopPropagation();
-            if (dd.gold < rfCost) return;
-            var pool = (D.TRAITS[curIt.slot] || []).filter(function (t0) { return t0.id !== curIt.trait; });
-            if (!pool.length) return;
-            dd.gold -= rfCost;
-            var picked = pool[Math.floor(Math.random() * pool.length)];
-            curIt.trait = picked.id;
-            var parts = (curIt.name || "").split(" ");
-            var noun = parts.length > 1 ? parts[parts.length - 1] : (D.SLOT_NOUNS[curIt.slot][0] || "Relic");
-            curIt.name = picked.name.split(" ")[0] + " " + noun;
-            sfx("click");
-            trackBounty("forge", 1);
-            persist(); renderDrawer(); updateHud();
+            talentSlotFilter = curIt.slot;
+            drawerTab = "talents";
+            renderDrawer();
           });
         }
         insp.appendChild(acts);
@@ -1819,6 +2279,146 @@
       rcol.appendChild(insp);
       wrap.appendChild(rcol);
       body.appendChild(wrap);
+    } else if (drawerTab === "talents") {
+      // COLLECTIBLE TALENT CODEX + BOSS UBER TALENTS (Carter Point 4 + Josh Gold Sink!)
+      ensureTalents();
+      var tWrap = document.createElement("div");
+      tWrap.className = "dd-talents-wrap";
+
+      var slotBar = document.createElement("div");
+      slotBar.className = "dd-act-bar";
+      for (var tsi = 0; tsi < D.GEAR_SLOTS.length; tsi++) {
+        (function (sl) {
+          var activeT = getTrait(sl, activeSlotTrait(sl));
+          var sb = document.createElement("button");
+          sb.className = "dd-act-tab" + (talentSlotFilter === sl ? " active" : "");
+          sb.innerHTML = D.SLOT_LABELS[sl] + ' · <span style="color:' + activeT.col + '">' + activeT.short + ' R' + traitRank(activeT.id) + '</span>';
+          sb.addEventListener("click", function (e) {
+            e.stopPropagation();
+            talentSlotFilter = sl;
+            renderDrawer();
+          });
+          slotBar.appendChild(sb);
+        })(D.GEAR_SLOTS[tsi]);
+      }
+      tWrap.appendChild(slotBar);
+
+      var tList = D.TRAITS[talentSlotFilter] || [];
+      var tGrid = document.createElement("div");
+      tGrid.className = "dd-talent-grid";
+      var curSlotted = activeSlotTrait(talentSlotFilter);
+      for (var ti3 = 0; ti3 < tList.length; ti3++) {
+        (function (tr) {
+          var rec = dd.talents[tr.id];
+          var unlocked = !!rec;
+          var isEq = curSlotted === tr.id;
+          var rank = unlocked ? Math.max(1, Math.min(5, rec.rank || 1)) : 0;
+          var copies = unlocked ? (rec.copies || 0) : 0;
+          var need = rank * 3;
+          var infCost = talentInfuseCost(rank);
+          var canInf = unlocked && rank < 5 && dd.gold >= infCost;
+          var isCtr = isTraitBossCounter(tr.id);
+          var card = document.createElement("div");
+          card.className = "dd-talent-card" + (unlocked ? "" : " locked") + (isEq ? " active" : "") + (isCtr ? " boss-ctr" : "");
+          card.innerHTML =
+            '<div class="dd-tal-head">' +
+              '<img class="dd-tal-ico" src="assets/dungeon/icons/' + tr.id + '.webp" alt="" />' +
+              '<div class="dd-tal-meta">' +
+                '<b style="color:' + (unlocked ? tr.col : "#78716c") + '">' + tr.name + (unlocked ? (" · R" + rank) : " · LOCKED") + '</b>' +
+                '<span>' + tr.desc + '</span>' +
+              '</div>' +
+            '</div>' +
+            '<div class="dd-tal-foot">' +
+              (unlocked
+                ? ('<span class="dd-tal-prog">' + (rank >= 5 ? "★ MAX RANK (+40%)" : ("Copies " + copies + "/" + need + " · +" + ((rank - 1) * 10) + "%")) + (isCtr ? ' · <em>✓ BOSS</em>' : '') + '</span>' +
+                   '<div class="dd-tal-btns">' +
+                     (isEq ? '<span class="dd-bounty-done">SLOTTED</span>' : '<button class="dd-act-btn" data-tdo="slot">SLOT</button>') +
+                     (rank < 5 ? '<button class="dd-act-btn gold' + (canInf ? "" : " muted") + '" data-tdo="infuse">RANK UP · ' + fmtNum(infCost) + 'G</button>' : '') +
+                   '</div>')
+                : '<span class="dd-tal-prog">🔒 Loot or Forge any ' + D.SLOT_LABELS[talentSlotFilter] + ' with this trait to unlock</span>') +
+            '</div>';
+          var slotBtn = card.querySelector("[data-tdo='slot']");
+          if (slotBtn) {
+            slotBtn.addEventListener("click", function (e) {
+              e.stopPropagation();
+              dd.equippedTalents[talentSlotFilter] = tr.id;
+              sfx("click");
+              hero.hp = heroStats().maxHp;
+              persist(); renderDrawer(); updateHud();
+            });
+          }
+          var infBtn = card.querySelector("[data-tdo='infuse']");
+          if (infBtn) {
+            infBtn.addEventListener("click", function (e) {
+              e.stopPropagation();
+              if (!canInf) return;
+              dd.gold -= infCost;
+              rec.rank = Math.min(5, rank + 1);
+              rec.copies = 0;
+              sfx("levelUp");
+              trackBounty("forge", 1);
+              pushPop(480, 155, "★ " + tr.name.toUpperCase() + " INFUSED TO R" + rec.rank + "!", tr.col, 2.0, true);
+              persist(); renderDrawer(); updateHud();
+            });
+          }
+          tGrid.appendChild(card);
+        })(tList[ti3]);
+      }
+      tWrap.appendChild(tGrid);
+
+      // Chase Uber Boss Talents (Diablo Uber / WoW Achievement Slot!)
+      var uHead = document.createElement("div");
+      uHead.className = "dd-codex-head";
+      uHead.innerHTML = '<b>✦ UBER TALENTS (' + (dd.uberTalents || []).length + '/' + (D.UBER_TALENTS || []).length + ')</b><span>Slot 1 rule-breaking Chase Talent · Earned via Rare Boss Drops or Achievements</span>';
+      tWrap.appendChild(uHead);
+
+      var uGrid = document.createElement("div");
+      uGrid.className = "dd-uber-grid";
+      var uList = D.UBER_TALENTS || [];
+      for (var ui = 0; ui < uList.length; ui++) {
+        (function (ub) {
+          var owned = (dd.uberTalents || []).indexOf(ub.id) !== -1;
+          var active = dd.equippedUber === ub.id;
+          var canGoldBuy = !owned && ub.goldUnlock && dd.gold >= ub.goldUnlock;
+          var card = document.createElement("div");
+          card.className = "dd-uber-card" + (owned ? "" : " locked") + (active ? " active" : "");
+          card.style.borderColor = active ? ub.col : "";
+          card.innerHTML =
+            '<div class="dd-uber-top"><b style="color:' + (owned ? ub.col : "#a8947a") + '">' + ub.ico + ' ' + ub.name + '</b>' +
+              (owned
+                ? ('<button class="dd-act-btn' + (active ? " gold" : "") + '" data-ub="equip">' + (active ? "ACTIVE ✓" : "SLOT") + '</button>')
+                : (ub.goldUnlock
+                  ? ('<button class="dd-act-btn gold' + (canGoldBuy ? "" : " muted") + '" data-ub="buy">' + fmtNum(ub.goldUnlock) + 'G</button>')
+                  : '<span class="dd-bounty-wip">🔒</span>')) +
+            '</div>' +
+            '<div class="dd-uber-desc">' + host.escapeHtml(ub.desc) + '</div>' +
+            '<div class="dd-uber-src">' + host.escapeHtml(owned ? "UNLOCKED" : ub.unlockText) + '</div>';
+          var eqB = card.querySelector("[data-ub='equip']");
+          if (eqB) {
+            eqB.addEventListener("click", function (e) {
+              e.stopPropagation();
+              dd.equippedUber = active ? null : ub.id;
+              sfx("click");
+              hero.hp = heroStats().maxHp;
+              persist(); renderDrawer(); updateHud();
+            });
+          }
+          var buyB = card.querySelector("[data-ub='buy']");
+          if (buyB) {
+            buyB.addEventListener("click", function (e) {
+              e.stopPropagation();
+              if (!canGoldBuy) return;
+              dd.gold -= ub.goldUnlock;
+              unlockUber(ub.id, false);
+              dd.equippedUber = ub.id;
+              persist(); renderDrawer(); updateHud();
+            });
+          }
+          uGrid.appendChild(card);
+        })(uList[ui]);
+      }
+      tWrap.appendChild(uGrid);
+      body.appendChild(tWrap);
     } else if (drawerTab === "party") {
       var pWrap = document.createElement("div");
       pWrap.className = "dd-party";
@@ -2051,8 +2651,11 @@
               bItem.claimed = true;
               dd.gold += bItem.gold;
               dd.shards += bItem.shards;
+              if (!dd.stats) dd.stats = { synergies: 0, bountiesClaimed: 0, weatherKills: 0 };
+              dd.stats.bountiesClaimed = (dd.stats.bountiesClaimed || 0) + 1;
+              checkUberAchievements(false);
               sfx("bounty");
-              pushPop(480, 170, "✦ BOUNTY CLAIMED: +" + bItem.gold + "G · +" + bItem.shards + " SHARDS!", "#fde047", 2.4, true);
+              pushPop(480, 170, "✦ BOUNTY CLAIMED: +" + fmtNum(bItem.gold) + "G · +" + bItem.shards + " SHARDS!", "#fde047", 2.4, true);
               persist(); renderDrawer(); updateHud();
             });
           }
@@ -2211,10 +2814,18 @@
   }
 
   function applyLoaded(d) {
-    if (!d) return;
+    hydrated = true;
+    if (!d) {
+      ensureTalents();
+      ensureBounties();
+      hero.hp = heroStats().maxHp;
+      updateHud();
+      return;
+    }
     if (d.v === 3 && d.gear && d.gear.weapon) {
-      dd.depth = Math.max(1, d.depth || 1);
-      dd.maxDepth = Math.max(dd.depth, d.maxDepth || dd.depth);
+      var maxCap = D.BIOMES.length * 5;
+      dd.depth = Math.max(1, Math.min(maxCap, d.depth || 1));
+      dd.maxDepth = Math.min(maxCap, Math.max(dd.depth, d.maxDepth || dd.depth));
       dd.stage = Math.max(1, Math.min(3, d.stage || 1));
       dd.ascension = d.ascension || 0;
       dd.farmingGate = !!d.farmingGate;
@@ -2231,6 +2842,9 @@
       dd.stance = d.stance || "fury";
       dd.activeBoon = d.activeBoon || null;
       dd.eliteNext = !!d.eliteNext;
+      dd.juicedNext = !!d.juicedNext;
+      dd.wipedThisBiome = !!d.wipedThisBiome;
+      dd.crossroadsOrder = d.crossroadsOrder || "boon";
       dd.collection = d.collection && Array.isArray(d.collection.mounts)
         ? { mounts: d.collection.mounts.slice(), transmogs: Array.isArray(d.collection.transmogs) ? d.collection.transmogs.slice() : [] }
         : { mounts: [], transmogs: [] };
@@ -2238,13 +2852,30 @@
       dd.equippedTransmog = d.equippedTransmog || null;
       dd.gear = d.gear;
       dd.satchel = Array.isArray(d.satchel) ? d.satchel.slice(0, 6) : [];
+      dd.slotTemper = (d.slotTemper && typeof d.slotTemper === "object")
+        ? {
+            weapon: Number(d.slotTemper.weapon || 0),
+            armor: Number(d.slotTemper.armor || 0),
+            trinket: Number(d.slotTemper.trinket || 0),
+            banner: Number(d.slotTemper.banner || 0)
+          }
+        : { weapon: 0, armor: 0, trinket: 0, banner: 0 };
+      dd.talents = (d.talents && typeof d.talents === "object") ? d.talents : {};
+      dd.equippedTalents = (d.equippedTalents && typeof d.equippedTalents === "object") ? d.equippedTalents : {};
+      dd.uberTalents = Array.isArray(d.uberTalents) ? d.uberTalents.slice() : [];
+      dd.equippedUber = d.equippedUber || null;
+      dd.stats = (d.stats && typeof d.stats === "object")
+        ? { synergies: Number(d.stats.synergies || 0), bountiesClaimed: Number(d.stats.bountiesClaimed || 0), weatherKills: Number(d.stats.weatherKills || 0) }
+        : { synergies: 0, bountiesClaimed: 0, weatherKills: 0 };
       dd.combatSpeed = d.combatSpeed === 2 ? 2 : 1;
       dd.loadouts = (Array.isArray(d.loadouts) && d.loadouts.length === 3) ? d.loadouts.slice(0, 3) : [null, null, null];
       dd.bestiary = (d.bestiary && typeof d.bestiary === "object")
         ? { bosses: d.bestiary.bosses || {}, enemies: d.bestiary.enemies || {} }
         : { bosses: {}, enemies: {} };
       dd.bounties = (d.bounties && typeof d.bounties === "object") ? d.bounties : { day: "", list: [] };
+      ensureTalents();
       ensureBounties();
+      checkUberAchievements(true);
       if (d.legacyRelic) dd.legacyRelic = d.legacyRelic;
       if ((dd.ascension > 0 || dd.maxDepth >= 50) && dd.collection.mounts.length === 0) {
         unlockMount("hawkstrider");
@@ -2254,14 +2885,14 @@
         if (gIt && gIt.setId) unlockTransmog(gIt.setId);
       }
 
-      // Offline Expedition Chest (up to 12h away)
+      // Offline Expedition Chest (up to 12h away, Ascension-scaled!)
       if (d.lastSaveTs && (Date.now() - d.lastSaveTs) > 90000) {
         var minsAway = Math.min(720, (Date.now() - d.lastSaveTs) / 60000);
-        var offG = Math.round(minsAway * (18 + dd.depth * 8));
+        var offG = Math.round(minsAway * (18 + dd.depth * 8) * ascGoldMult());
         var offS = Math.max(1, Math.round(minsAway * 0.16));
         dd.gold += offG; dd.shards += offS;
         persist();
-        pushPop(480, 175, "EXPEDITION CHEST: +" + offG.toLocaleString() + "G · +" + offS + " SHARDS", "#fde047", 3.4, true);
+        pushPop(480, 175, "EXPEDITION CHEST: +" + fmtNum(offG) + "G · +" + offS + " SHARDS", "#fde047", 3.4, true);
       }
     } else if (typeof d.floor === "number") {
       // Clean fresh start into SUNSPIRE v3 while awarding Ben's permanent Legacy Cosmetic Relic!
@@ -2272,14 +2903,23 @@
         oldLvl: d.lvl || 182,
         oldBosses: d.bosses || 49
       };
+      ensureTalents();
       persist();
       pushPop(480, 165, "✦ GRANTED: CROWN OF THE FIRST SPIRE (COSMETIC)", "#fde047", 3.8, true);
     }
     hero.hp = heroStats().maxHp;
+    if (hudEl) {
+      var spdB = hudEl.querySelector(".dd-spd-btn");
+      if (spdB) {
+        spdB.textContent = dd.combatSpeed + "x";
+        spdB.classList.toggle("active", dd.combatSpeed === 2);
+      }
+    }
     updateHud();
   }
 
   function persist() {
+    if (!hydrated) return;
     dd.lastSaveTs = Date.now();
     host.saveGame("desk_dungeon", dd);
   }
@@ -2307,24 +2947,37 @@
     q(".dd-biome-title").textContent = bm.name;
     q(".dd-depth-tag").textContent = "DEPTH " + dd.depth + "-" + dd.stage + (dd.ascension > 0 ? (" · T" + dd.ascension) : "");
     q(".dd-val-hero").textContent = cls.name + " LV." + dd.lvl;
-    q(".dd-val-gold").textContent = Math.floor(dd.gold).toLocaleString();
+    q(".dd-val-gold").textContent = fmtNum(dd.gold);
     q(".dd-val-shards").textContent = String(dd.shards || 0);
 
-    // Compact Etched Rune Medallions (replace wide neon pills!)
+    // Compact Etched Rune Medallions (Live Weather + Time + PC Focus + Ubers!)
     var runes = q(".dd-runes");
     var activeRunes = [];
+    var wxObj = activeWeather();
+    if (wxObj && wxObj.id !== "clear") {
+      var tempNote = flags.weather_temp_f ? (" (" + Math.round(flags.weather_temp_f) + "°F)") : "";
+      activeRunes.push({ id: "wx_" + wxObj.id, ico: wxObj.ico, cls: "active", title: wxObj.name + tempNote, desc: wxObj.desc });
+    }
     if (flags.blood_moon) activeRunes.push({ id: "blood", ico: "☽", cls: "blood", title: "BLOOD MOON (12 AM – 5 AM)", desc: "Late-night event active right now: 2x Gold, higher Trait Gear rarity, and +20% Boss HP." });
     if (flags.solar_noon) activeRunes.push({ id: "solar", ico: "☀", cls: "active", title: "SOLAR ZENITH (11 AM – 2 PM)", desc: "Midday sun empowers your party: +15% Hero Crit Chance." });
     if (flags.golden_hour) activeRunes.push({ id: "golden", ico: "🌅", cls: "active", title: "GOLDEN HOUR (5 PM – 8 PM)", desc: "Evening blaze boosts fortune & tempo: +25% Gold and +10% Hero Attack Speed." });
     if (flags.weekend_raid) activeRunes.push({ id: "wknd", ico: "⚔", cls: "active", title: "WEEKEND CRUSADE (SAT–SUN)", desc: "Weekend bounty active: +50% Bonus Shards from every Gatekeeper Boss." });
-    if (flags.coding_overclock) activeRunes.push({ id: "code", ico: "✦", cls: "active", title: "TECHNOMANCER FOCUS", desc: "IDE/Coding detected on Hyperion: +10% Hero Crit Chance." });
-    if (flags.gpu_overdrive) activeRunes.push({ id: "gpu", ico: "⚔", cls: "active", title: "COMBAT FOCUS", desc: "Active game detected on Hyperion: +15% Hero Attack Speed." });
-    if (flags.discord_party) activeRunes.push({ id: "disc", ico: "🛡", cls: "active", title: "SQUAD VOICE ACTIVE", desc: "Active Discord voice session detected on Hyperion." });
+    if (flags.coding_overclock) activeRunes.push({ id: "code", ico: "✦", cls: "active", title: "TECHNOMANCER FOCUS", desc: "IDE/Coding detected: +10% Hero Crit Chance." });
+    if (flags.gaming_active) activeRunes.push({ id: "gaming", ico: "🎮", cls: "active", title: "COMBAT FOCUS", desc: "Active game detected: +10% Hero Attack." });
+    if (flags.gpu_overdrive) activeRunes.push({ id: "gpu", ico: "🔥", cls: "active", title: "4090 OVERDRIVE", desc: "High GPU load detected: +15% Hero Attack Speed & Solar Flare Burn (+25%)." });
+    if (flags.sheldon_awake) activeRunes.push({ id: "sheldon", ico: "🤖", cls: "active", title: "SHELDON AI ONLINE", desc: "Local AI node awake: +15% XP gain." });
+    if (flags.discord_party) activeRunes.push({ id: "disc", ico: "🛡", cls: "active", title: "SQUAD VOICE ACTIVE", desc: "Active voice session detected: +12% Companion Cast Speed." });
+    if (dd.equippedUber) {
+      var ub0 = getUberById(dd.equippedUber);
+      if (ub0) activeRunes.push({ id: "ub_" + ub0.id, ico: ub0.ico, cls: "active", title: "UBER TALENT: " + ub0.name.toUpperCase(), desc: ub0.desc });
+    }
     if (dd.activeBoon) {
       var bn0 = getBoonById(dd.activeBoon);
       if (bn0) activeRunes.push({ id: "boon", ico: bn0.ico, cls: "active", title: "SUNWELL BOON: " + bn0.name.toUpperCase(), desc: bn0.desc });
     }
-    if (dd.eliteNext) {
+    if (dd.juicedNext) {
+      activeRunes.push({ id: "juiced", ico: "💰", cls: "blood", title: "JUICED GAUNTLET ACTIVE", desc: "Foes have +100% HP, guaranteed Mythic Set Piece, 3x Shards & 3x Uber Talent odds!" });
+    } else if (dd.eliteNext) {
       activeRunes.push({ id: "elite", ico: "☠", cls: "blood", title: "ELITE GAUNTLET ACTIVE", desc: "Foes have +50% HP this Biome, but drop guaranteed Set Pieces & 2x Boss Shards!" });
     }
     if (dd.legacyRelic && dd.legacyRelic.active) activeRunes.push({ id: "crown", ico: "👑", cls: "active", title: D.LEGACY_RELIC.name, desc: "Cosmetic relic honoring your archived Phase 1 run (Floor " + dd.legacyRelic.oldFloor + " · " + dd.legacyRelic.oldBosses + " Bosses)." });
@@ -2385,13 +3038,88 @@
     }
     var bInfo = getBossCounterInfo();
     if (bSc) {
-      bSc.querySelector("b").textContent = bInfo.bt.ico + " " + bInfo.bt.label;
+      bSc.querySelector("b").textContent = bInfo.bt.ico + " " + bInfo.bt.label + (bInfo.bt2 ? ("+" + bInfo.bt2.ico) : "");
       bSc.querySelector("small").textContent = bInfo.countered ? "✓ COUNTERED" : "⚠ SCOUT COUNTER";
       bSc.style.borderColor = bInfo.countered ? "#34d399" : "#f59e0b";
     }
     if (bBio) {
       bBio.querySelector("small").textContent = dd.companions.map(function (c) { return getCompanion(c).shortName; }).join(" + ");
     }
+    // Manual spell cast pills (shown whenever Auto-Cast is OFF so Sunfire & Orbital stay castable!)
+    var manWrap = q(".dd-manual-spells");
+    if (manWrap) {
+      manWrap.classList.toggle("hidden", dd.autoCast !== false);
+      if (dd.autoCast === false) {
+        var sfBtn = manWrap.querySelector("[data-act='sunfire']");
+        var obBtn = manWrap.querySelector("[data-act='orbital']");
+        if (sfBtn) {
+          sfBtn.textContent = sunfireCd > 0 ? ("🔥 " + Math.ceil(sunfireCd) + "s") : "🔥 SUNFIRE";
+          sfBtn.classList.toggle("muted", sunfireCd > 0);
+        }
+        if (obBtn) {
+          obBtn.textContent = orbitalCd > 0 ? ("☄ " + Math.ceil(orbitalCd) + "s") : "☄ ORBITAL";
+          obBtn.classList.toggle("muted", orbitalCd > 0);
+        }
+      }
+    }
+  }
+
+  function renderAudioPop() {
+    if (!audioEl) return;
+    var sfxApi = window.SUNSPIRE_SFX;
+    var vol = sfxApi ? Math.round(sfxApi.getVolume() * 100) : 65;
+    var muted = sfxApi ? sfxApi.isMuted() : false;
+    var musOn = sfxApi ? sfxApi.isMusicOn() : false;
+    audioEl.innerHTML =
+      '<div class="dd-audio-head"><b>🔊 AUDIO</b><button class="dd-dps-rst" data-au="close">✕</button></div>' +
+      '<div class="dd-audio-row"><span>VOL <b>' + (muted ? "MUTE" : (vol + "%")) + '</b></span><input class="dd-vol-slider" type="range" min="0" max="100" value="' + (muted ? 0 : vol) + '" /></div>' +
+      '<div class="dd-audio-btns">' +
+        '<button class="dd-act-btn' + (!muted ? " gold" : " ghost") + '" data-au="sfx">SFX: ' + (!muted ? "ON" : "OFF") + '</button>' +
+        '<button class="dd-act-btn' + (musOn && !muted ? " gold" : " ghost") + '" data-au="music">MUSIC: ' + (musOn && !muted ? "ON" : "OFF") + '</button>' +
+      '</div>';
+    var slider = audioEl.querySelector(".dd-vol-slider");
+    if (slider) {
+      slider.addEventListener("input", function (e) {
+        e.stopPropagation();
+        var v = Number(slider.value) / 100;
+        if (sfxApi) {
+          if (v <= 0) sfxApi.setMuted(true);
+          else sfxApi.setVolume(v);
+        }
+        var lbl = audioEl.querySelector(".dd-audio-row b");
+        if (lbl) lbl.textContent = v <= 0 ? "MUTE" : (Math.round(v * 100) + "%");
+        syncAudioBtn();
+      });
+    }
+    audioEl.querySelector("[data-au='sfx']").addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (sfxApi) sfxApi.toggleMute();
+      syncAudioBtn();
+      renderAudioPop();
+    });
+    audioEl.querySelector("[data-au='music']").addEventListener("click", function (e) {
+      e.stopPropagation();
+      if (sfxApi) sfxApi.toggleMusic();
+      syncAudioBtn();
+      renderAudioPop();
+    });
+    audioEl.querySelector("[data-au='close']").addEventListener("click", function (e) {
+      e.stopPropagation();
+      audioOpen = false;
+      audioEl.classList.add("hidden");
+    });
+  }
+
+  function syncAudioBtn() {
+    if (!hudEl) return;
+    var ab = hudEl.querySelector(".dd-sfx-btn");
+    if (!ab) return;
+    var sfxApi = window.SUNSPIRE_SFX;
+    var m = sfxApi ? sfxApi.isMuted() : true;
+    var mus = sfxApi ? sfxApi.isMusicOn() : false;
+    ab.textContent = m ? "🔇" : (mus ? "🎵" : "🔊");
+    ab.classList.toggle("muted", m);
+    ab.classList.toggle("active", !m && mus);
   }
 
   function buildDom() {
@@ -2409,8 +3137,14 @@
           '<span class="dd-res-item shards"><em>SHARDS</em><b class="dd-val-shards">25</b></span>' +
         '</div>' +
         '<div class="dd-runes" data-key=""></div>' +
+        '<div class="dd-top-tools">' +
+          '<button class="dd-menu-btn dd-spd-btn" type="button" title="Toggle Combat Speed (1x / 2x)">1x</button>' +
+          '<button class="dd-menu-btn dd-dps-btn" type="button" title="Live DPS &amp; Synergy Breakdown">📊</button>' +
+          '<button class="dd-menu-btn dd-sfx-btn" type="button" title="Audio Volume, SFX &amp; Combat Music">🔊</button>' +
+        '</div>' +
       '</div>' +
       '<div class="dd-tooltip hidden"></div>' +
+      '<div class="dd-audio-pop hidden"></div>' +
       '<div class="dd-dps-panel hidden"></div>' +
       '<div class="dd-scout-wrap hidden"></div>' +
       '<div class="dd-cross-wrap hidden"></div>' +
@@ -2418,10 +3152,14 @@
         '<div class="dd-gate-txt"></div>' +
         '<button class="dd-gate-btn" data-act="challenge_boss">⚔ CHALLENGE BOSS</button>' +
       '</div>' +
+      '<div class="dd-manual-spells hidden">' +
+        '<button class="dd-act-btn gold" data-act="sunfire">🔥 SUNFIRE</button>' +
+        '<button class="dd-act-btn" data-act="orbital">☄ ORBITAL</button>' +
+      '</div>' +
       '<div class="dd-stone-bar">' +
         '<div class="dd-orb-wrap"><div class="dd-orb-fill hp"></div><div class="dd-orb-gloss"></div><div class="dd-orb-lbl"><span class="dd-orb-hp-txt">160</span><small>LIFE</small></div></div>' +
         '<div class="dd-stone-tray">' +
-          '<button class="dd-slot-btn ready" data-act="camp"><b>⚔ CAMP & GEAR</b><small>ARMORY · VAULT</small><span class="dd-loot-pip hidden">+0</span></button>' +
+          '<button class="dd-slot-btn ready" data-act="camp"><b>⚔ CAMP &amp; GEAR</b><small>ARMORY · TALENTS</small><span class="dd-loot-pip hidden">+0</span></button>' +
           '<button class="dd-slot-btn ready" data-act="stance"><b>⚔ FURY</b><small>+35% DMG · FAST</small></button>' +
           '<button class="dd-slot-btn ready" data-act="scout"><b>🛡 IRONCLAD</b><small>SCOUT COUNTER</small></button>' +
           '<button class="dd-slot-btn ready" data-act="biomes"><b>❖ REALMS</b><small>LYRA + BORIN</small></button>' +
@@ -2435,6 +3173,43 @@
     scoutEl = hudEl.querySelector(".dd-scout-wrap");
     crossEl = hudEl.querySelector(".dd-cross-wrap");
     dpsEl = hudEl.querySelector(".dd-dps-panel");
+    audioEl = hudEl.querySelector(".dd-audio-pop");
+
+    var spdBtn = hudEl.querySelector(".dd-spd-btn");
+    if (spdBtn) {
+      spdBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        sfx("click");
+        dd.combatSpeed = dd.combatSpeed === 2 ? 1 : 2;
+        spdBtn.textContent = dd.combatSpeed + "x";
+        spdBtn.classList.toggle("active", dd.combatSpeed === 2);
+        pushPop(480, 150, dd.combatSpeed === 2 ? "⏩ COMBAT SPEED: 2x" : "▶ COMBAT SPEED: 1x", "#fde047", 1.4, true);
+        persist();
+      });
+    }
+    var dpsBtn = hudEl.querySelector(".dd-dps-btn");
+    if (dpsBtn) {
+      dpsBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        sfx("click");
+        dpsOpen = !dpsOpen;
+        dpsBtn.classList.toggle("active", dpsOpen);
+        if (dpsEl) dpsEl.classList.toggle("hidden", !dpsOpen);
+        if (dpsOpen) renderDpsPanel();
+      });
+    }
+    var sfxBtn = hudEl.querySelector(".dd-sfx-btn");
+    if (sfxBtn) {
+      syncAudioBtn();
+      sfxBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        audioOpen = !audioOpen;
+        if (audioEl) {
+          audioEl.classList.toggle("hidden", !audioOpen);
+          if (audioOpen) renderAudioPop();
+        }
+      });
+    }
 
     var btns = hudEl.querySelectorAll("[data-act]");
     for (var i = 0; i < btns.length; i++) {
@@ -2449,6 +3224,7 @@
       '<div class="dd-drawer-head">' +
         '<div class="dd-drawer-tabs">' +
           '<button class="dd-dtab active" data-tab="armory">ARMORY</button>' +
+          '<button class="dd-dtab" data-tab="talents">TALENTS</button>' +
           '<button class="dd-dtab" data-tab="party">PARTY</button>' +
           '<button class="dd-dtab" data-tab="vault">VAULT</button>' +
           '<button class="dd-dtab" data-tab="codex">CODEX</button>' +
@@ -2489,12 +3265,63 @@
     ctx.fillStyle = "rgba(0,0,0,0.54)";
     ctx.beginPath(); ctx.ellipse(rx, ry + 3, 36 * sc, 9 * sc, 0, 0, Math.PI * 2); ctx.fill();
 
-    // Soft feathered glow only when wearing an Act Set Transmog or Golden Barrier
+    // Soft feathered glow & signature Talent / Uber Visual Auras (Carter Point 1!)
     var tmog = activeHeroTransmog();
     if (tmog && sprGold) {
       ctx.globalAlpha = 0.22 + 0.06 * Math.sin(t * 0.0025);
       ctx.drawImage(sprGold, rx - 52 * sc, ry - 102 * sc, 104 * sc, 104 * sc);
       ctx.globalAlpha = 1;
+    }
+    if (dd.equippedUber && sprGold) {
+      var uObj = getUberById(dd.equippedUber);
+      ctx.save();
+      ctx.strokeStyle = (uObj && uObj.col) || "#fde047";
+      ctx.globalAlpha = 0.36 + 0.14 * Math.sin(t * 0.0045);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(rx, ry + 2, 42 * sc, 11 * sc, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (hasTrait("cinderbrand") && sprFire) {
+      ctx.globalAlpha = 0.28 + 0.08 * Math.sin(t * 0.007);
+      ctx.drawImage(sprFire, rx - 40 * sc, ry - 86 * sc, 80 * sc, 80 * sc);
+      ctx.globalAlpha = 1;
+    } else if (hasTrait("frostfang") && sprEmerald) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.ellipse(rx, ry + 1, 34 * sc, 8 * sc, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else if (hasTrait("storm_arc") && sprEmerald) {
+      ctx.globalAlpha = 0.24 + 0.10 * Math.sin(t * 0.011);
+      ctx.drawImage(sprEmerald, rx - 42 * sc, ry - 90 * sc, 84 * sc, 84 * sc);
+      ctx.globalAlpha = 1;
+    }
+    if (hasTrait("thorns")) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(245, 158, 11, 0.45)";
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(rx, ry - 48 * sc, 42 * sc, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    // Floating Mirror Prism crystal orbiting beside Hero when slotted!
+    if (hasTrait("mirror_charm")) {
+      var mpx = rx + 36 * sc + Math.cos(t * 0.004) * 5;
+      var mpy = ry - 66 * sc + Math.sin(t * 0.006) * 5;
+      ctx.save();
+      ctx.fillStyle = "#fde047";
+      ctx.strokeStyle = "#fffbeb";
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(mpx, mpy - 8); ctx.lineTo(mpx + 5, mpy); ctx.lineTo(mpx, mpy + 8); ctx.lineTo(mpx - 5, mpy);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
     }
 
     // Astral Pierce aura when Celestial Crown (4pc) charges are active
@@ -2544,14 +3371,20 @@
       ctx.fillRect(rx - 14, ry - 82, 28, 20);
     }
 
-    // Tapered Crescent Energy Slash tinted to Equipped Weapon Trait (zero resting dots!)
-    var wGear = dd.gear.weapon;
+    // Tapered Crescent Energy Slash tinted & styled to Active Weapon Talent!
+    var wTrId = activeSlotTrait("weapon");
     if (hero.swingT > 0 && swingP >= 0.18) {
       var fade = Math.max(0, 1 - (swingP - 0.18) / 0.82);
       var aStart = -1.25 + swingP * 0.50;
       var aEnd = -0.15 + swingP * 1.30;
-      var slashCol = hero.astralCharges > 0 ? "#38bdf8" : (wGear ? getTrait("weapon", wGear.trait).col : cls.trim);
-      drawCrescentBlade(ctx, rx + 28 * sc, ry - 50 * sc, 48 * sc, aStart, aEnd, slashCol, fade * 0.82);
+      var slashCol = hero.astralCharges > 0 ? "#38bdf8" : (wTrId ? getTrait("weapon", wTrId).col : cls.trim);
+      var slashR = (wTrId === "cleave" || wTrId === "executioner") ? 56 * sc : 48 * sc;
+      drawCrescentBlade(ctx, rx + 28 * sc, ry - 50 * sc, slashR, aStart, aEnd, slashCol, fade * 0.85);
+      if (wTrId === "cleave") {
+        drawCrescentBlade(ctx, rx + 36 * sc, ry - 50 * sc, 64 * sc, aStart - 0.12, aEnd + 0.12, "#fde047", fade * 0.45);
+      } else if (wTrId === "storm_arc") {
+        drawJaggedBolt(ctx, rx + 22 * sc, ry - 60 * sc, rx + 66 * sc, ry - 42 * sc, "#34d399", 2.2);
+      }
     }
 
     // Legacy Cosmetic Relic: Floating Golden Crown above Hero!
@@ -2737,9 +3570,11 @@
     ctx.textAlign = "center";
     if (en.boss && en.bossTrait) {
       var bt = D.BOSS_TRAITS[en.bossTrait];
+      var bt2 = (Array.isArray(en.bossTraits) && en.bossTraits[1]) ? D.BOSS_TRAITS[en.bossTraits[1]] : null;
       ctx.font = "800 9px Consolas, monospace";
       ctx.fillStyle = bt ? bt.col : "#fde047";
-      ctx.fillText("[" + (bt ? bt.label : "BOSS") + "]", ex, barTop - 16);
+      var tagTxt = "[" + (bt ? bt.label : "BOSS") + (bt2 ? (" + " + bt2.label) : "") + "]";
+      ctx.fillText(tagTxt, ex, barTop - 16);
     }
     ctx.fillStyle = en.boss ? "#fde68a" : "#f3e7d0";
     ctx.font = en.boss ? "700 11px Georgia, serif" : "700 9.5px Georgia, serif";
@@ -2772,19 +3607,20 @@
       updateHud();
     },
     onTap: function () {
-      // Close open rune tooltip on canvas tap (zero timed combat taps required!)
+      // Close open rune tooltip or audio popover on canvas tap (zero timed combat taps required!)
       if (tipEl && activeTipId) { activeTipId = null; tipEl.classList.add("hidden"); }
+      if (audioEl && audioOpen) { audioOpen = false; audioEl.classList.add("hidden"); }
     },
     onResume: function (elapsedMs) {
-      if (!loaded || !elapsedMs || elapsedMs < 90000) return;
+      if (!loaded || !hydrated || !elapsedMs || elapsedMs < 90000) return;
       var minsAway = Math.min(720, elapsedMs / 60000);
-      var offG = Math.round(minsAway * (18 + dd.depth * 8));
+      var offG = Math.round(minsAway * (18 + dd.depth * 8) * ascGoldMult());
       var offS = Math.max(1, Math.round(minsAway * 0.16));
       dd.gold += offG;
       dd.shards += offS;
       persist();
       updateHud();
-      pushPop(480, 175, "EXPEDITION CHEST: +" + offG.toLocaleString() + "G · +" + offS + " SHARDS", "#fde047", 3.6, true);
+      pushPop(480, 175, "EXPEDITION CHEST: +" + fmtNum(offG) + "G · +" + offS + " SHARDS", "#fde047", 3.6, true);
     },
     forceSave: function () {
       if (loaded) persist();
@@ -2863,13 +3699,14 @@
       }
       if (crossroads) {
         crossroads.ttl -= dt;
+        var autoCh = resolveCrossroadsAutoChoice();
         if (crossEl) {
           var cf = crossEl.querySelector(".dd-cross-fill");
           var cc = crossEl.querySelector(".dd-cross-cd");
           if (cf) cf.style.width = Math.max(0, (crossroads.ttl / crossroads.maxT) * 100).toFixed(1) + "%";
-          if (cc) cc.textContent = "AUTO-PICKS BOON IN " + Math.max(0, Math.ceil(crossroads.ttl)) + "S";
+          if (cc) cc.textContent = "AUTO-" + (autoCh === "elite" ? "ELITE" : "BOON") + " IN " + Math.max(0, Math.ceil(crossroads.ttl)) + "S";
         }
-        if (crossroads.ttl <= 0) pickCrossroads("boon");
+        if (crossroads.ttl <= 0) pickCrossroads(autoCh);
       }
 
       // Cozy calm pacing: no jarring hit-stop freezes (supports 1x / 2x toggle)
@@ -2917,17 +3754,18 @@
         if (em.witherT > 0) em.witherT = Math.max(0, em.witherT - simDt);
 
         // Boss UNDYING regeneration (5.5%/sec — genuinely requires Vex or Wither!)
-        if (em.boss && em.bossTrait === "regenerating" && em.hp < em.maxHp) {
+        if (bossHasTrait(em, "regenerating") && em.hp < em.maxHp) {
           var regenRate = em.witherT > 0 ? 0.008 : 0.055;
           em.hp = Math.min(em.maxHp, em.hp + em.maxHp * regenRate * simDt);
         }
 
-        // Burn & Curse DoT ticks
+        // Burn & Curse DoT ticks (boosted by Heatwave weather or 4090 Overdrive Solar Flare!)
         if (em.burnT > 0) {
           var prevB = Math.floor(em.burnT * 2);
           em.burnT = Math.max(0, em.burnT - simDt);
           if (Math.floor(em.burnT * 2) !== prevB) {
-            damageEnemy(em, st.atk * 0.36, false, "#ff5733", floorY, { pierce: true, noKb: true, noShake: true, noUlt: true, noSparks: true, noSyn: true, noSfx: true });
+            var burnBoost = ((activeWeatherId() === "heat") ? (1 + 0.25 * weatherPowerMult()) : 1.0) * (flags.gpu_overdrive ? 1.25 : 1.0);
+            damageEnemy(em, st.atk * 0.36 * burnBoost, false, "#ff5733", floorY, { pierce: true, noKb: true, noShake: true, noUlt: true, noSparks: true, noSyn: true, noSfx: true });
             spawnSparks(em.x, (em.y || floorY) - em.sz, "#ff5733", 2, 0);
           }
         }
@@ -2939,7 +3777,7 @@
           }
         }
 
-        if (em.boss && !em.enraged && em.hp < em.maxHp * 0.40 && em.bossTrait === "berserker") {
+        if (em.boss && !em.enraged && em.hp < em.maxHp * 0.40 && bossHasTrait(em, "berserker")) {
           em.enraged = true;
           addShake(4.5, 0.22);
           pushPop(em.x, (em.y || floorY) - 148, "🔥 WRATH ENRAGE!", "#ff2a55", 1.8, true);
@@ -2953,16 +3791,22 @@
       }
 
       // ---- GUILD COMPANIONS COMBAT AI (Cozy, deliberate cadence!) ----
-      var compSpd = (hasTrait("valor_std") ? 1.25 : 1.0) * (getStance().compMult || 1.0) * 0.68;
+      var compSpd = (hasTrait("valor_std") ? (1 + 0.25 * traitPotency("valor_std")) : 1.0)
+        * (getStance().compMult || 1.0)
+        * (flags.discord_party ? 1.12 : 1.0)
+        * (activeWeatherId() === "wind" ? (1 + 0.15 * weatherPowerMult()) : 1.0)
+        * (hasUber("chronoweaver_glass") ? 1.25 : 1.0)
+        * 0.68;
       if (arenaReady && enemies.length && simDt > 0) {
         for (var ci = 0; ci < Math.min(2, dd.companions.length); ci++) {
           var comp = getCompanion(dd.companions[ci]);
           var cAnc = getCompAnchor(cw, floorY, ci);
-          // Reactive Dawnpriestess Barrier right before a Boss Slam!
-          if (comp.id === "dawnpriestess" && enemies[0].boss && enemies[0].chargeT > 1.8 && hero.barrier < hero.maxHp * 0.25) {
+          // Reactive Dawnpriestess Barrier right before a Boss Slam (checks <50% HP so her regular 30% shield never blocks it!)
+          if (comp.id === "dawnpriestess" && enemies[0].boss && enemies[0].chargeT > 1.8 && hero.barrier < hero.maxHp * 0.50) {
             hero.barrier = Math.round(hero.maxHp * 0.65 * wardMult());
             compAnim[ci] = 0.55;
             compCds[ci] = comp.cd;
+            sfx("block");
             pushPop(cAnc.x, cAnc.y - 78, "LYRA: SLAM BARRIER!", "#fde047", 1.4, false);
           } else {
             compCds[ci] -= simDt * compSpd;
@@ -2993,7 +3837,7 @@
               triggerClassFinisher(heroCls, st, floorY);
             } else {
               var isCrit = Math.random() < st.crit;
-              var dmg = st.atk * (isCrit ? 1.85 : 1.0);
+              var dmg = st.atk * (isCrit ? (st.critDmg || 1.85) : 1.0);
               var astralHit = false;
               if (hero.astralCharges > 0) {
                 hero.astralCharges--;
@@ -3006,11 +3850,14 @@
 
               if (heroCls.id === "grovewarden") {
                 hero.dashX = -10; hero.dashY = 0;
+                var wTrCol = getTrait("weapon", activeSlotTrait("weapon")).col;
                 var av = aimProjVel(hero.x + 26, hero.y - 48, frontEn.x, fEy - 44, 750);
                 spawnProj({
-                  kind: "arrow", fromEnemy: false, x: hero.x + 26, y: hero.y - 48,
-                  vx: av.vx, vy: av.vy, dmg: dmg, col: astralHit ? "#38bdf8" : (isCrit ? "#fde047" : "#34d399"), crit: isCrit || astralHit,
-                  chill: (isCrit || hasTrait("frostfang")) ? (3.5 * statusMult()) : 0, pierce: astralHit, ttl: 1.2
+                  kind: "arrow", fromEnemy: false, heroWeapon: true, astral: astralHit,
+                  x: hero.x + 26, y: hero.y - 48,
+                  vx: av.vx, vy: av.vy, dmg: dmg, col: astralHit ? "#38bdf8" : (isCrit ? "#fde047" : (wTrCol || "#34d399")), crit: isCrit || astralHit,
+                  chill: (isCrit || hasTrait("frostfang")) ? (3.5 * statusMult()) : 0,
+                  pierce: astralHit || (activeWeatherId() === "wind"), ttl: 1.2
                 });
               } else {
                 // Calm, grounded martial step-forward (zero pinball teleporting!)
@@ -3020,35 +3867,11 @@
                 } else {
                   hero.dashX = 14; hero.dashY = 0;
                 }
-                if (hasTrait("cinderbrand")) frontEn.burnT = Math.max(frontEn.burnT || 0, 5.0 * statusMult());
-                if (dd.activeBoon === "frost_strikes" && (hero.hitCount % 3 === 0)) {
-                  frontEn.chillT = Math.max(frontEn.chillT || 0, 4.0 * statusMult());
-                  frontEn.stunT = Math.max(frontEn.stunT || 0, 1.5);
-                  pushPop(frontEn.x, fEy - 96, "❄ RIME FREEZE!", "#38bdf8", 1.1, false);
-                }
-                if (hasTrait("frostfang")) {
-                  frontEn.chillT = Math.max(frontEn.chillT || 0, 4.0 * statusMult());
-                  frontEn.freezeStacks = (frontEn.freezeStacks || 0) + 1;
-                  if (frontEn.freezeStacks >= 4) {
-                    frontEn.freezeStacks = 0;
-                    frontEn.stunT = Math.max(frontEn.stunT || 0, 1.8);
-                    pushPop(frontEn.x, fEy - 88, "❄ FROZEN!", "#38bdf8", 1.1, false);
-                  }
-                }
                 if (heroCls.id === "dawnweaver" || astralHit) {
                   fx.push({ kind: "chain", x1: hero.x + hero.dashX + 24, y1: hero.y + hero.dashY - 48, x2: frontEn.x, y2: fEy - frontEn.sz, col: astralHit ? "#38bdf8" : "#34d399", ttl: 0.22 });
                 }
                 damageEnemy(frontEn, dmg, isCrit || astralHit, astralHit ? "#38bdf8" : (isCrit ? "#fde047" : "#fff6e5"), floorY, { pierce: astralHit });
-                if (astralHit) pushPop(frontEn.x, fEy - 96, "★ ASTRAL PIERCE!", "#38bdf8", 1.0, false);
-                if (hasTrait("cleave") && enemies.length > 1) {
-                  for (var cl = 1; cl < enemies.length; cl++) {
-                    damageEnemy(enemies[cl], dmg * 0.58, false, "#f5d07a", floorY);
-                  }
-                }
-                if (isCrit && hasTrait("storm_arc") && enemies.length > 1) {
-                  fx.push({ kind: "chain", x1: frontEn.x, y1: fEy - 36, x2: enemies[1].x, y2: (enemies[1].y || floorY) - 36, col: "#34d399", ttl: 0.24 });
-                  damageEnemy(enemies[1], dmg * 0.65, false, "#34d399", floorY, { pierce: true });
-                }
+                applyHeroWeaponProcs(frontEn, dmg, isCrit || astralHit, astralHit, floorY);
               }
               if (st.lifesteal > 0) hero.hp = Math.min(hero.maxHp, hero.hp + dmg * st.lifesteal);
             }
@@ -3081,8 +3904,9 @@
                 foe.lungeX = Math.max(85, Math.min(240, foe.x - hero.x - 95));
                 foe.lungeY = (hero.y - foeY) * 0.65;
                 addShake(6.0, 0.28);
-                if (foe.bossTrait === "arcane") {
+                if (bossHasTrait(foe, "arcane")) {
                   foe.lungeX = 28; foe.lungeY = 0;
+                  sfx("orbCast");
                   for (var ao = 0; ao < 2; ao++) {
                     var aov = aimProjVel(foe.x - 24, foeY - 62 + ao * 18, hero.x + 12, hero.y - 46, 255 + ao * 35);
                     spawnProj({
@@ -3091,6 +3915,7 @@
                       vx: aov.vx, vy: aov.vy, dmg: foe.atk * 1.35, col: "#e879f9", ttl: 3.0
                     });
                   }
+                  if (foe.bossTrait !== "arcane") applyDamageToHero(foe.atk * 1.8, floorY, cw, foe, true);
                 } else {
                   applyDamageToHero(foe.atk * 2.25, floorY, cw, foe, true);
                 }
@@ -3108,6 +3933,7 @@
           if (foe.atkCd <= 0) {
             foe.atkCd = foe.boss ? 2.5 : (foe.arch === "cultist" ? 3.4 : 2.3);
             if (foe.arch === "cultist") {
+              sfx("orbCast");
               var cov = aimProjVel(foe.x - 18, foeY - 46, hero.x + 12, hero.y - 46, 185);
               spawnProj({
                 kind: "enemy_orb", fromEnemy: true,
@@ -3158,7 +3984,7 @@
               if (Math.abs(enemies[ki].x - pr.x) < 160) {
                 enemies[ki].burnT = Math.max(enemies[ki].burnT || 0, pr.burn || 6.0);
                 enemies[ki].shredT = Math.max(enemies[ki].shredT || 0, pr.shred || 6.0);
-                damageEnemy(enemies[ki], pr.dmg, false, "#fb923c", floorY, { pierce: true, noUlt: true, src: pr.src || "comp" });
+                damageEnemy(enemies[ki], pr.dmg, false, "#fb923c", floorY, { pierce: true, breaksArmor: !!pr.breaksArmor, noUlt: true, src: pr.src || "comp" });
               }
             }
             handleKills(cw, floorY);
@@ -3172,9 +3998,10 @@
             var dv = dtgt ? aimProjVel(pr.x, pr.y, dtgt.x, (dtgt.y || floorY) - 44, 660) : { vx: 660, vy: 0 };
             pr.vx = dv.vx; pr.vy = dv.vy;
             pr.col = "#fde047";
-            pr.dmg = st.atk * 2.5;
+            pr.dmg = st.atk * 2.5 * traitPotency("mirror_charm");
             pr.pierce = true;
             pr.ttl = 1.5;
+            sfx("block");
             spawnSparks(pr.x, pr.y, "#fde047", 9, 1);
             pushPop(pr.x, pr.y - 26, "✦ MIRROR DEFLECT!", "#fde047", 1.25, true);
           } else if (pr.x <= hero.x + 22) {
@@ -3190,7 +4017,8 @@
               if (pr.freezeSwarmer && trg.arch === "swarmer") trg.stunT = Math.max(trg.stunT || 0, 1.5);
               if (pr.curse) trg.curseT = Math.max(trg.curseT || 0, pr.curse);
               if (pr.leech) hero.hp = Math.min(hero.maxHp, hero.hp + pr.dmg * pr.leech);
-              damageEnemy(trg, pr.dmg, !!pr.crit, pr.col, floorY, { pierce: !!pr.pierce, noUlt: !!pr.noUlt, src: pr.src || "hero" });
+              damageEnemy(trg, pr.dmg, !!pr.crit, pr.col, floorY, { pierce: !!pr.pierce, breaksArmor: !!pr.breaksArmor, noUlt: !!pr.noUlt, src: pr.src || "hero" });
+              if (pr.heroWeapon) applyHeroWeaponProcs(trg, pr.dmg, !!pr.crit, !!pr.astral, floorY);
               handleKills(cw, floorY);
               hitDone = true;
               break;
@@ -3265,14 +4093,40 @@
       ctx.fillStyle = hudGrad;
       ctx.fillRect(0, ch - 92, cw, 92);
 
-      // Ambient drifting autumn leaves / glowing embers / soft mist motes
+      // Ambient drifting particles + Live Real-World Weather Atmosphere Overlay (Carter Point 3!)
+      var wxDraw = activeWeatherId();
       for (var pk = 0; pk < particles.length; pk++) {
         var pt = particles[pk];
-        pt.y += (biome.ambient === "embers" ? -pt.vy : pt.vy) * dt;
-        pt.x += pt.vx * dt;
-        if (pt.y > 1) pt.y = 0; if (pt.y < 0) pt.y = 1; if (pt.x < 0) pt.x = 1;
+        if (wxDraw === "storm") {
+          pt.y += pt.vy * 9.0 * dt;
+          pt.x -= pt.vy * 2.4 * dt;
+        } else if (wxDraw === "wind") {
+          pt.x -= pt.vy * 10.0 * dt;
+          pt.y += pt.vy * 0.4 * dt;
+        } else if (wxDraw === "heat") {
+          pt.y -= pt.vy * 1.8 * dt;
+          pt.x += pt.vx * 0.6 * dt;
+        } else {
+          pt.y += (biome.ambient === "embers" && wxDraw !== "frost" ? -pt.vy : pt.vy) * dt;
+          pt.x += pt.vx * dt;
+        }
+        if (pt.y > 1) pt.y = 0; if (pt.y < 0) pt.y = 1; if (pt.x < 0) pt.x = 1; if (pt.x > 1) pt.x = 0;
         var px0 = pt.x * cw, py0 = pt.y * floorY;
-        if (biome.ambient === "leaves") {
+        if (wxDraw === "storm") {
+          ctx.strokeStyle = "rgba(147, 197, 253, 0.38)";
+          ctx.lineWidth = 1.1;
+          ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px0 - 6, py0 + 18); ctx.stroke();
+        } else if (wxDraw === "frost") {
+          ctx.fillStyle = "rgba(224, 242, 254, 0.78)";
+          ctx.beginPath(); ctx.arc(px0, py0, pt.s * 0.85, 0, Math.PI * 2); ctx.fill();
+        } else if (wxDraw === "heat") {
+          ctx.fillStyle = "rgba(255, 110, 45, 0.72)";
+          ctx.beginPath(); ctx.arc(px0, py0, pt.s * 0.7, 0, Math.PI * 2); ctx.fill();
+        } else if (wxDraw === "wind") {
+          ctx.strokeStyle = "rgba(209, 250, 229, 0.30)";
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px0 + 26, py0 - 2); ctx.stroke();
+        } else if (biome.ambient === "leaves") {
           ctx.fillStyle = (pk % 2 === 0) ? "rgba(217, 119, 6, 0.72)" : "rgba(185, 28, 28, 0.72)";
           ctx.beginPath(); ctx.ellipse(px0, py0, pt.s * 1.1, pt.s * 0.5, Math.sin(t * 0.004 + pt.ph), 0, Math.PI * 2); ctx.fill();
         } else if (biome.ambient === "mist") {
@@ -3518,6 +4372,7 @@
           var bAl = Math.min(1, bossIntroT * 1.4, (1.6 - bossIntroT) * 4.5);
           var bossEn = enemies[0];
           var btInfo = D.BOSS_TRAITS[bossEn.bossTrait] || D.BOSS_TRAITS.armored;
+          var btInfo2 = (Array.isArray(bossEn.bossTraits) && bossEn.bossTraits[1]) ? D.BOSS_TRAITS[bossEn.bossTraits[1]] : null;
           ctx.save();
           ctx.globalAlpha = Math.max(0, bAl);
           ctx.fillStyle = "rgba(12, 6, 8, 0.72)";
@@ -3533,7 +4388,7 @@
           ctx.fillText(bossEn.name.toUpperCase(), cw * 0.5, ch * 0.24 + 28);
           ctx.font = "800 11px Consolas, monospace";
           ctx.fillStyle = btInfo.col;
-          ctx.fillText("GATEKEEPER · " + btInfo.label, cw * 0.5, ch * 0.24 + 48);
+          ctx.fillText("GATEKEEPER · " + btInfo.label + (btInfo2 ? (" + " + btInfo2.label) : ""), cw * 0.5, ch * 0.24 + 48);
           ctx.restore();
         }
       }

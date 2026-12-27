@@ -259,6 +259,96 @@
     { id: "celestial_crown", act: 5, name: "Celestial Crown", col: "#38bdf8", sprite: "assets/dungeon/transmog/set_celestial_crown.webp", source: "Equip or loot Act V Set" }
   ];
 
+  var WEATHER_MODS = {
+    heat: {
+      id: "heat", name: "SOLAR HEATWAVE", ico: "🔥", col: "#ff5733",
+      short: "+25% Burn & Fire drops",
+      desc: "Hot weather flares up Fire attacks (+25% Burn dmg & Wildfire spread) and boosts Cinderbrand/Pyro drops.",
+      dropTraits: ["cinderbrand", "pyro_seal", "ember_mail"]
+    },
+    storm: {
+      id: "storm", name: "RAIN & STORM", ico: "⛈", col: "#facc15",
+      short: "+25% Heal & +30% Arc",
+      desc: "Rain & storms boost Healing (+25% Lyra & lifesteal), Chain Lightning (+30% Storm-Arc dmg), and Storm/Wither drops.",
+      dropTraits: ["storm_arc", "wither_orb", "aegis_ward"]
+    },
+    frost: {
+      id: "frost", name: "WINTER FROST", ico: "❄", col: "#38bdf8",
+      short: "+25% Freeze & Shatter",
+      desc: "Cold & snow extend Chill/Freeze (+25%), supercharge Thermal Shatter (+25%), and boost Frostfang drops.",
+      dropTraits: ["frostfang", "bulwark_std", "phase"]
+    },
+    wind: {
+      id: "wind", name: "GALE WINDS", ico: "💨", col: "#34d399",
+      short: "+15% SPD & Pierce",
+      desc: "High winds grant +15% Attack Speed, faster Companion casts, and boost Haste/Cleave drops.",
+      dropTraits: ["chrono_shard", "cleave", "valor_std"]
+    },
+    clear: {
+      id: "clear", name: "CLEAR SKIES", ico: "☀", col: "#fde047",
+      short: "+10% Gold & XP",
+      desc: "Clear skies grant a steady +10% Gold & XP tailwind across the Spire.",
+      dropTraits: []
+    }
+  };
+
+  var UBER_TALENTS = [
+    {
+      id: "solar_sovereign", act: 1, name: "Solar Sovereign's Sigil", ico: "☀", col: "#fde047",
+      desc: "Thermal Shatter also triggers Soul Execute (+65% burst) & radiates a golden Solar Aura.",
+      unlockText: "2% drop from Act I Bosses · OR Slay 15 Bosses",
+      achKind: "bosses", achGoal: 15
+    },
+    {
+      id: "heart_of_shroud", act: 2, name: "Heart of the Shroud", ico: "🌿", col: "#34d399",
+      desc: "Every Companion cast heals Hero 8% Max HP & fires a homing Emerald Shard.",
+      unlockText: "2% drop from Act II Bosses · OR Trigger 40 Synergies",
+      achKind: "synergies", achGoal: 40
+    },
+    {
+      id: "deepforge_anvil", act: 3, name: "Anvil of the Deepforge", ico: "⚒", col: "#fb923c",
+      desc: "Boss Slams deal -30% dmg & every Masterwork tier grants +10% Crit DMG.",
+      unlockText: "2% drop from Act III Bosses · OR Temper any slot to +12",
+      achKind: "temper", achGoal: 12
+    },
+    {
+      id: "reapers_crown", act: 4, name: "Crown of the Pale Reaper", ico: "☠", col: "#c084fc",
+      desc: "Killing any foe splashes 100% overkill damage as Shadowfire to all enemies.",
+      unlockText: "2% drop from Act IV Bosses · OR Reach Hero Lv. 80",
+      achKind: "lvl", achGoal: 80
+    },
+    {
+      id: "astral_conduit", act: 5, name: "Astral Conduit", ico: "✦", col: "#38bdf8",
+      desc: "Hero Ultimates immediately call down a free Sunfire Meteor on every enemy.",
+      unlockText: "2% drop from Act V Bosses · OR Reach Ascension T1",
+      achKind: "ascension", achGoal: 1
+    },
+    {
+      id: "chronoweaver_glass", act: 0, name: "Chronoweaver's Hourglass", ico: "⏳", col: "#f5d07a",
+      desc: "All Companion skills & Sunfire/Orbital spells recharge 25% faster.",
+      unlockText: "Achievement: Claim 3 Daily Bounties",
+      achKind: "bounties", achGoal: 3
+    },
+    {
+      id: "dragonhoard_crest", act: 0, name: "Gilded Dragonhoard", ico: "🐉", col: "#f59e0b",
+      desc: "+4% ATK per 250K Gold held (up to +40%) + blazing gold Dragon Aura.",
+      unlockText: "Vault Prestige Sink · Forge for 1,000,000 Gold",
+      goldUnlock: 1000000
+    },
+    {
+      id: "stormcaller_eye", act: 0, name: "Stormcaller's Eye", ico: "⚡", col: "#60a5fa",
+      desc: "Doubles active Real-World Weather bonuses & crits spark chain lightning.",
+      unlockText: "Achievement: Slay 30 foes under active Weather",
+      achKind: "weatherKills", achGoal: 30
+    }
+  ];
+
+  var CROSSROADS_ORDERS = [
+    { id: "boon", label: "AUTO: BOON", desc: "Always pick the safe Sunwell Boon when AFK." },
+    { id: "elite_safe", label: "AUTO: ELITE (SAFE)", desc: "Pick Elite Gauntlet unless you wiped this Biome." },
+    { id: "elite", label: "AUTO: ELITE", desc: "Always push Elite Gauntlet for 2x Boss Shards & Set drops." }
+  ];
+
   window.SUNSPIRE_DATA = {
     LEGACY_RELIC: LEGACY_RELIC,
     ACTS: ACTS,
@@ -277,6 +367,9 @@
     STANCES: STANCES,
     BOONS: BOONS,
     MOUNTS: MOUNTS,
-    TRANSMOGS: TRANSMOGS
+    TRANSMOGS: TRANSMOGS,
+    WEATHER_MODS: WEATHER_MODS,
+    UBER_TALENTS: UBER_TALENTS,
+    CROSSROADS_ORDERS: CROSSROADS_ORDERS
   };
 })();
