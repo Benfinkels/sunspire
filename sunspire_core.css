@@ -363,7 +363,7 @@
 .dd-paperdoll {
   position: relative;
   height: 100%;
-  min-height: 290px;
+  min-height: 260px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -373,7 +373,7 @@
 .dd-pd-stage {
   position: relative;
   width: 100%;
-  height: 245px;
+  height: 214px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -381,8 +381,8 @@
 
 .dd-pd-glow {
   position: absolute;
-  width: 210px;
-  height: 210px;
+  width: 196px;
+  height: 196px;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(212, 175, 55, 0.24) 0%, rgba(127, 29, 29, 0.12) 48%, rgba(0, 0, 0, 0) 72%);
   pointer-events: none;
@@ -390,8 +390,8 @@
 
 .dd-pd-hero {
   position: relative;
-  height: 218px;
-  max-width: 205px;
+  height: 192px;
+  max-width: 185px;
   object-fit: contain;
   filter: drop-shadow(0 12px 14px rgba(0, 0, 0, 0.85));
   pointer-events: none;
@@ -473,10 +473,10 @@
   transform: scale(1.12);
   box-shadow: 0 0 18px rgba(253, 224, 71, 0.55), inset 0 0 10px rgba(253, 224, 71, 0.25);
 }
-.dd-medallion.pos-weapon { left: 10px; top: 32px; }
-.dd-medallion.pos-armor  { left: 10px; bottom: 32px; }
-.dd-medallion.pos-trinket { right: 10px; top: 32px; }
-.dd-medallion.pos-banner  { right: 10px; bottom: 32px; }
+.dd-medallion.pos-weapon { left: 10px; top: 20px; }
+.dd-medallion.pos-armor  { left: 10px; bottom: 20px; }
+.dd-medallion.pos-trinket { right: 10px; top: 20px; }
+.dd-medallion.pos-banner  { right: 10px; bottom: 20px; }
 
 .dd-med-pip {
   position: absolute;
@@ -1228,31 +1228,81 @@
 .dd-lo-save { width: 30px; border: none; border-left: 1px solid rgba(154, 116, 43, 0.35); background: rgba(44, 26, 20, 0.85); color: #fde68a; font-size: 12px; cursor: pointer; }
 .dd-lo-save:hover, .dd-lo-apply:hover { background: rgba(212, 175, 55, 0.14); }
 
-/* Talent Codex & Uber Chase Talents */
-.dd-talents-wrap { display: flex; flex-direction: column; gap: 10px; }
-.dd-talent-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.dd-talent-card {
-  padding: 8px 10px;
-  border-radius: 4px;
-  border: 1px solid rgba(154, 116, 43, 0.38);
-  background: rgba(20, 12, 14, 0.9);
+/* Streamlined 3-Tab Hints, Inline Slot Talents, Uber Slot Pill & Interactive Quick Guide */
+.dd-tab-hint {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 5px 10px;
+  margin-bottom: 8px;
+  border-radius: 3px;
+  border-left: 3px solid #d4af37;
+  background: rgba(24, 15, 16, 0.85);
+  font-size: 11px;
+  color: #d6c8b4;
+  flex-shrink: 0;
 }
-.dd-talent-card.active { border-color: #fde047; box-shadow: 0 0 10px rgba(253, 224, 71, 0.22); }
-.dd-talent-card.locked { opacity: 0.52; }
-.dd-talent-card.boss-ctr { border-color: #34d399; }
-.dd-tal-head { display: flex; align-items: center; gap: 8px; }
-.dd-tal-ico { width: 30px; height: 30px; border-radius: 4px; object-fit: cover; flex-shrink: 0; border: 1px solid rgba(212, 175, 55, 0.4); }
-.dd-tal-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dd-tal-meta b { font-size: 11.5px; line-height: 1.2; }
-.dd-tal-meta span { font-size: 10.5px; color: #c7b497; line-height: 1.25; }
-.dd-tal-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-family: Consolas, monospace; font-size: 9.5px; color: #b8a184; }
-.dd-tal-prog em { color: #34d399; font-style: normal; font-weight: 800; }
-.dd-tal-btns { display: flex; gap: 5px; align-items: center; }
+.dd-tab-hint b { color: #fde68a; }
+.dd-tab-hint .dd-auto-pill { flex-shrink: 0; }
+
+.dd-uber-pill {
+  margin-top: 6px;
+  width: 92%;
+  padding: 5px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(212, 175, 55, 0.55);
+  background: linear-gradient(90deg, rgba(46, 22, 34, 0.92), rgba(22, 13, 18, 0.94));
+  color: #fde68a;
+  font-family: Consolas, monospace;
+  font-size: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.dd-uber-pill b { font-family: Georgia, serif; font-size: 11px; letter-spacing: 0.4px; }
+.dd-uber-pill em { font-style: normal; font-size: 9px; color: #cbb99f; }
+.dd-uber-pill.active { box-shadow: 0 0 10px rgba(253, 224, 71, 0.25); }
+.dd-uber-pill.selected { transform: scale(1.03); border-color: #fde047; box-shadow: 0 0 14px rgba(253, 224, 71, 0.45); }
+
+.dd-tal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(212, 175, 55, 0.22);
+}
+.dd-tal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 3px;
+  border-radius: 14px;
+  border: 1px solid rgba(154, 116, 43, 0.42);
+  background: rgba(20, 12, 14, 0.92);
+  color: #e7d7bc;
+  font-family: Consolas, monospace;
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.dd-tal-chip img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; }
+.dd-tal-chip.active { background: rgba(92, 52, 14, 0.85); color: #fde68a; box-shadow: 0 0 8px rgba(253, 224, 71, 0.3); }
+.dd-tal-chip.locked { opacity: 0.46; cursor: default; }
+.dd-tal-chip.boss-ctr { border-color: #34d399; box-shadow: 0 0 8px rgba(52, 211, 153, 0.35); }
+
+.dd-world-subbar {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 10px;
+  flex-shrink: 0;
+}
 
 .dd-uber-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.dd-uber-grid.compact { max-height: 226px; overflow-y: auto; padding-right: 2px; gap: 6px; }
 .dd-uber-card {
   padding: 8px 10px;
   border-radius: 4px;
@@ -1264,9 +1314,66 @@
 }
 .dd-uber-card.locked { opacity: 0.58; }
 .dd-uber-card.active { box-shadow: 0 0 12px rgba(253, 224, 71, 0.28); }
-.dd-uber-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11.5px; }
-.dd-uber-desc { font-size: 10.5px; color: #e7d7bc; line-height: 1.3; }
-.dd-uber-src { font-family: Consolas, monospace; font-size: 9px; color: #a8947a; }
+.dd-uber-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; }
+.dd-uber-top .dd-act-btn { flex: 0 0 auto; padding: 3px 8px; font-size: 9.5px; }
+.dd-uber-desc { font-size: 10px; color: #e7d7bc; line-height: 1.28; }
+.dd-uber-src { font-family: Consolas, monospace; font-size: 8.5px; color: #a8947a; }
+
+.dd-tut-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 5, 7, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  pointer-events: auto;
+  z-index: 42;
+}
+.dd-tut-overlay.hidden { display: none; }
+.dd-tut-overlay.focus-bottom { align-items: flex-end; padding-bottom: 94px; }
+.dd-tut-overlay.focus-scout { align-items: flex-end; padding-bottom: 94px; }
+.dd-tut-overlay.focus-camp { align-items: center; }
+.dd-tut-overlay.focus-top { align-items: flex-start; padding-top: 66px; }
+.dd-tut-card {
+  width: 500px;
+  max-width: 92%;
+  padding: 14px 16px;
+  border-radius: 5px;
+  border: 1.5px solid #d4af37;
+  background: linear-gradient(180deg, rgba(30, 17, 20, 0.97), rgba(14, 9, 11, 0.98));
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.92), 0 0 18px rgba(212, 175, 55, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.dd-tut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: Georgia, serif;
+  font-size: 13.5px;
+  color: #fde68a;
+  letter-spacing: 0.7px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid rgba(212, 175, 55, 0.3);
+}
+.dd-tut-body {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: #f3e7d0;
+}
+.dd-tut-body b { color: #fde047; }
+.dd-tut-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 2px;
+}
+.dd-tut-foot .dd-act-btn { flex: 0 0 auto; padding: 7px 14px; font-size: 11px; }
+.dd-tut-nav { display: flex; gap: 8px; }
 
 /* Codex: Daily Bounties + Bestiary */
 .dd-codex-wrap { display: flex; flex-direction: column; gap: 10px; }

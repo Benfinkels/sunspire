@@ -18,11 +18,13 @@
   var crossEl = null;
   var dpsEl = null;
   var audioEl = null;
+  var tutEl = null;
+  var tutStep = -1;
   var audioOpen = false;
   var dpsOpen = false;
   var dpsEvents = [];
   var codexAct = 1;
-  var talentSlotFilter = "weapon";
+  var worldSub = "realms";
   var scoutOpen = false;
   var drawerTab = "armory";
   var drawerOpen = false;
@@ -81,6 +83,8 @@
     heroClass: "sunblade",
     companions: ["dawnpriestess", "ironwright"],
     autoCast: true,
+    autoEquip: true,
+    tutorialSeen: 0,
     stance: "fury",
     activeBoon: null,
     eliteNext: false,
@@ -774,8 +778,27 @@
     return dd.activeBoon === "forge_discount" ? Math.round(base * 0.5) : base;
   }
 
-  function addSatchelItem(item) {
+  function addSatchelItem(item, skipAuto) {
     if (item && item.trait) grantTalentCopy(item.slot, item.trait, false);
+    if (!skipAuto && dd.autoEquip !== false && item && dd.gear && dd.gear[item.slot]) {
+      var cur = dd.gear[item.slot];
+      var sets = getSetCounts();
+      var breaksSet = cur.setId && cur.setId !== item.setId && ((sets[cur.setId] === 2) || (sets[cur.setId] === 4));
+      var ratio = (item.pwr || 0) / Math.max(1, cur.pwr || 1);
+      if (ratio > 1.0 && (!breaksSet || ratio >= 1.25)) {
+        dd.gear[item.slot] = item;
+        if (item.setId) unlockTransmog(item.setId);
+        dd.shards += Math.max(2, (cur.rarity || 1) + 2);
+        hero.hp = heroStats().maxHp;
+        pushPop(hero.x, hero.y - 122, "▲ AUTO-EQUIP: " + item.name.toUpperCase(), (D.RARITIES[item.rarity || 1] || D.RARITIES[1]).col, 1.8, false);
+        return;
+      }
+      // Keep Act Set sidegrades in satchel if they help finish a set; salvage pure downgrades!
+      if (!item.setId || item.setId === cur.setId) {
+        dd.shards += Math.max(2, (item.rarity || 1) + 2);
+        return;
+      }
+    }
     if (dd.satchel.length >= 6) {
       var lowIdx = 0;
       for (var s = 1; s < dd.satchel.length; s++) {
@@ -1786,6 +1809,7 @@
       handleKills(sz.w, floorY);
     } else if (act === "camp") {
       toggleScout(false);
+      if (!drawerOpen) drawerTab = "armory";
       toggleDrawer(!drawerOpen);
       return;
     } else if (act === "stance") {
@@ -1805,7 +1829,9 @@
       return;
     } else if (act === "biomes") {
       toggleScout(false);
-      drawerTab = "chronicle";
+      drawerTab = "world";
+      if (unclaimedBounties() > 0) worldSub = "bounties";
+      else worldSub = "realms";
       realmAct = (activeBiome() && activeBiome().act) || 1;
       toggleDrawer(true);
       return;
@@ -1872,7 +1898,7 @@
     persist();
     updateHud();
     renderScout();
-    if (drawerOpen && (drawerTab === "party" || drawerTab === "talents")) renderDrawer();
+    if (drawerOpen && (drawerTab === "party" || drawerTab === "armory")) renderDrawer();
   }
 
   function renderScout() {
@@ -1884,7 +1910,7 @@
     var bossSpr = (bm && bm.boss && bm.boss.sprite) || (D.ENEMY_SPRITES && D.ENEMY_SPRITES.boss);
     var statusHtml = info.countered
       ? '<span class="dd-scout-ok">✓ COUNTERED BY YOUR CURRENT BUILD</span>'
-      : '<span class="dd-scout-warn">⚠ UNCOUNTERED TRAIT — TAP AUTO-COUNTER OR OPEN TALENTS</span>';
+      : '<span class="dd-scout-warn">⚠ UNCOUNTERED TRAIT — TAP AUTO-COUNTER OR OPEN HERO</span>';
     var trait2Badge = bt2
       ? (' <span class="dd-scout-trait" style="border-color:' + bt2.col + ';color:' + bt2.col + '">' + bt2.ico + ' ' + bt2.label + '</span>')
       : '';
@@ -1907,7 +1933,7 @@
             statusHtml +
             '<div class="dd-scout-btns">' +
               '<button class="dd-act-btn gold" data-sc="autocounter">⚡ AUTO-COUNTER</button>' +
-              '<button class="dd-act-btn" data-sc="talents">TALENTS</button>' +
+              '<button class="dd-act-btn" data-sc="talents">HERO &amp; TALENTS</button>' +
               '<button class="dd-act-btn ghost" data-sc="close">✕</button>' +
             '</div>' +
           '</div>' +
@@ -1920,7 +1946,7 @@
     scoutEl.querySelector("[data-sc='talents']").addEventListener("click", function (e) {
       e.stopPropagation();
       toggleScout(false);
-      drawerTab = "talents";
+      drawerTab = "armory";
       toggleDrawer(true);
     });
     scoutEl.querySelector("[data-sc='close']").addEventListener("click", function (e) {
@@ -2023,16 +2049,31 @@
 
     if (drawerTab === "armory") {
       unseenLoot = 0;
-      // Ensure selection stays valid; auto-highlight newest satchel item if none selected
+      ensureTalents();
       if (selGear.kind === "sat" && !dd.satchel[selGear.key]) {
         selGear = dd.satchel.length ? { kind: "sat", key: 0 } : { kind: "eq", key: "weapon" };
       }
       var cls = getHeroClass(dd.heroClass);
       var st = heroStats();
+
+      // 1-line plain-English guide + Auto-Equip toggle
+      var hintBar = document.createElement("div");
+      hintBar.className = "dd-tab-hint";
+      hintBar.innerHTML =
+        '<span>Tap any gear slot around your Hero to <b>Temper</b> (Shards) or swap/rank its <b>Talent</b> (Gold). Upgrades keep your slot temper.</span>' +
+        '<button class="dd-auto-pill' + (dd.autoEquip !== false ? " on" : "") + '" type="button">AUTO-EQUIP: ' + (dd.autoEquip !== false ? "ON" : "OFF") + '</button>';
+      hintBar.querySelector("button").addEventListener("click", function (e) {
+        e.stopPropagation();
+        dd.autoEquip = (dd.autoEquip === false);
+        sfx("click");
+        persist(); renderDrawer();
+      });
+      body.appendChild(hintBar);
+
       var wrap = document.createElement("div");
       wrap.className = "dd-armory";
 
-      // ---- LEFT: LIVING HERO PAPERDOLL + 4 CIRCULAR ICON MEDALLIONS (ZERO TEXT IN SLOTS) ----
+      // ---- LEFT: LIVING HERO PAPERDOLL + 4 SLOT MEDALLIONS + 1 UBER SLOT ----
       var pd = document.createElement("div");
       pd.className = "dd-paperdoll";
       var stage = document.createElement("div");
@@ -2071,7 +2112,21 @@
       nm.innerHTML = '<span>' + cls.name + '</span><span class="dd-pd-stats">ATK ' + fmtNum(st.atk) + ' · HP ' + fmtNum(st.maxHp) + '</span>';
       pd.appendChild(nm);
 
-      // Compact Active Set Badges under Hero Paperdoll
+      // Compact Active Uber Talent button right below Hero (tap to inspect/swap all 8 Ubers!)
+      var actUb = dd.equippedUber ? getUberById(dd.equippedUber) : null;
+      var ubBtn = document.createElement("button");
+      ubBtn.className = "dd-uber-pill" + (selGear.kind === "uber" ? " selected" : "") + (actUb ? " active" : "");
+      ubBtn.style.borderColor = actUb ? actUb.col : "";
+      ubBtn.innerHTML = actUb
+        ? ('<span>' + actUb.ico + ' <b>' + actUb.name + '</b></span><em>UBER ' + (dd.uberTalents || []).length + '/' + (D.UBER_TALENTS || []).length + '</em>')
+        : ('<span>✦ <b>UBER TALENT SLOT</b></span><em>' + (dd.uberTalents || []).length + '/' + (D.UBER_TALENTS || []).length + ' UNLOCKED</em>');
+      ubBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        selGear = { kind: "uber", key: "uber" };
+        renderDrawer();
+      });
+      pd.appendChild(ubBtn);
+
       var setKeys = Object.keys(setCounts);
       if (setKeys.length) {
         var sbWrap = document.createElement("div");
@@ -2091,45 +2146,46 @@
       }
       wrap.appendChild(pd);
 
-      // ---- RIGHT: 6 ICON-ONLY SATCHEL SOCKETS (▲/▼) + GOLD FORGE BAR + SINGLE INSPECTOR ----
+      // ---- RIGHT: SATCHEL (if items/manual) + FORGE + UNIFIED SLOT & TALENT INSPECTOR ----
       var rcol = document.createElement("div");
       rcol.className = "dd-loot-col";
 
-      var satRow = document.createElement("div");
-      satRow.className = "dd-satchel-row";
-      for (var si = 0; si < 6; si++) {
-        (function (idx) {
-          var it = dd.satchel[idx];
-          var btn = document.createElement("button");
-          if (!it) {
-            btn.className = "dd-sat-slot empty";
+      if (dd.autoEquip === false || dd.satchel.length > 0) {
+        var satRow = document.createElement("div");
+        satRow.className = "dd-satchel-row";
+        for (var si = 0; si < 6; si++) {
+          (function (idx) {
+            var it = dd.satchel[idx];
+            var btn = document.createElement("button");
+            if (!it) {
+              btn.className = "dd-sat-slot empty";
+              satRow.appendChild(btn);
+              return;
+            }
+            var rar = D.RARITIES[it.rarity || 1] || D.RARITIES[1];
+            var itSet = it.setId ? getSetById(it.setId) : null;
+            var diff = (it.pwr || 0) - ((dd.gear[it.slot] && dd.gear[it.slot].pwr) || 0);
+            var dCls = diff > 0 ? "up" : (diff < 0 ? "down" : "even");
+            var dSym = diff > 0 ? "▲" : (diff < 0 ? "▼" : "•");
+            var isSel = selGear.kind === "sat" && selGear.key === idx;
+            var isCtr2 = isTraitBossCounter(it.trait);
+            btn.className = "dd-sat-slot" + (isSel ? " selected" : "") + (isCtr2 ? " boss-ctr" : "");
+            btn.style.borderColor = rar.col;
+            btn.innerHTML = itemIconHtml(it, rar.col) +
+              (itSet ? '<span class="dd-set-pip sat" style="background:' + itSet.col + '"></span>' : '') +
+              '<span class="dd-delta-arrow ' + dCls + '">' + dSym + '</span>';
+            btn.addEventListener("click", function (e) {
+              e.stopPropagation();
+              selGear = { kind: "sat", key: idx };
+              renderDrawer();
+            });
             satRow.appendChild(btn);
-            return;
-          }
-          var rar = D.RARITIES[it.rarity || 1] || D.RARITIES[1];
-          var itSet = it.setId ? getSetById(it.setId) : null;
-          // Compare honest base power (slot temper transfers automatically on equip!)
-          var diff = (it.pwr || 0) - ((dd.gear[it.slot] && dd.gear[it.slot].pwr) || 0);
-          var dCls = diff > 0 ? "up" : (diff < 0 ? "down" : "even");
-          var dSym = diff > 0 ? "▲" : (diff < 0 ? "▼" : "•");
-          var isSel = selGear.kind === "sat" && selGear.key === idx;
-          var isCtr2 = isTraitBossCounter(it.trait);
-          btn.className = "dd-sat-slot" + (isSel ? " selected" : "") + (isCtr2 ? " boss-ctr" : "");
-          btn.style.borderColor = rar.col;
-          btn.innerHTML = itemIconHtml(it, rar.col) +
-            (itSet ? '<span class="dd-set-pip sat" style="background:' + itSet.col + '"></span>' : '') +
-            '<span class="dd-delta-arrow ' + dCls + '">' + dSym + '</span>';
-          btn.addEventListener("click", function (e) {
-            e.stopPropagation();
-            selGear = { kind: "sat", key: idx };
-            renderDrawer();
-          });
-          satRow.appendChild(btn);
-        })(si);
+          })(si);
+        }
+        rcol.appendChild(satRow);
       }
-      rcol.appendChild(satRow);
 
-      // Slim Gold Forge Bar: craft guaranteed Set Piece for current Act!
+      // Slim Gold Forge Bar
       var curBm = activeBiome();
       var curActSet = getActSet((curBm && curBm.act) || 1);
       var fCost = forgeSetCost();
@@ -2138,7 +2194,7 @@
       forgeBtn.className = "dd-forge-bar" + (canForge ? "" : " muted");
       forgeBtn.innerHTML =
         '<span>⚒ FORGE <b style="color:' + (curActSet ? curActSet.col : "#fde047") + '">' + (curActSet ? curActSet.name.toUpperCase() : "SET PIECE") + '</b></span>' +
-        '<span class="dd-forge-cost">' + fCost.toLocaleString() + 'G</span>';
+        '<span class="dd-forge-cost">' + fmtNum(fCost) + 'G</span>';
       forgeBtn.addEventListener("click", function (e) {
         e.stopPropagation();
         if (dd.gold < fCost || !curActSet) return;
@@ -2154,272 +2210,227 @@
         var pwr2 = Math.round((8 + dd.depth * 4.8) * D.RARITIES[rIdx].mult * ascScale * (0.98 + Math.random() * 0.14));
         var crafted = defaultItem(slot, nm2, pwr2, rIdx, tr.id, curActSet.id);
         unlockTransmog(curActSet.id);
-        addSatchelItem(crafted);
+        addSatchelItem(crafted, true);
         selGear = { kind: "sat", key: dd.satchel.length - 1 };
+        sfx("loot", rIdx);
         persist(); renderDrawer(); updateHud();
       });
       rcol.appendChild(forgeBtn);
 
-      // Single Clean Inspector Panel (ONLY text on the screen!)
       var insp = document.createElement("div");
       insp.className = "dd-inspector";
-      var curIt = selGear.kind === "sat" ? dd.satchel[selGear.key] : dd.gear[selGear.key];
-      if (curIt) {
-        var cRar = D.RARITIES[curIt.rarity || 0] || D.RARITIES[0];
-        var cSlotTemp = (dd.slotTemper && dd.slotTemper[curIt.slot]) || 0;
-        var activeTrId = selGear.kind === "eq" ? activeSlotTrait(curIt.slot) : curIt.trait;
-        var cTr = getTrait(curIt.slot, activeTrId);
-        var cSet = curIt.setId ? getSetById(curIt.setId) : null;
-        var pwr = itemEffPower(curIt, true);
-        var pwrHtml = '<span>PWR ' + fmtNum(pwr) + '</span>';
-        if (selGear.kind === "sat") {
-          var delta = itemEffPower(curIt, true) - itemEffPower(dd.gear[curIt.slot], true);
-          if (delta !== 0) {
-            pwrHtml += '<span class="' + (delta > 0 ? "up" : "down") + '">' + (delta > 0 ? ("+" + fmtNum(delta) + " ▲") : ("-" + fmtNum(Math.abs(delta)) + " ▼")) + '</span>';
-          }
-        }
-        var setLineHtml = "";
-        if (cSet) {
-          var eqCnt = setCounts[cSet.id] || 0;
-          setLineHtml =
-            '<div class="dd-insp-set">' +
-              '<b style="color:' + cSet.col + '">✦ ' + cSet.name + ' (' + eqCnt + '/4)</b>' +
-              '<span class="' + (eqCnt >= 2 ? "lit" : "") + '">(2) ' + cSet.bonus2 + '</span>' +
-              '<span class="' + (eqCnt >= 4 ? "lit" : "") + '">(4) ' + cSet.bonus4 + '</span>' +
-            '</div>';
-        }
-        var ctrBadge = isTraitBossCounter(activeTrId) ? '<span class="dd-ctr-pill">✓ COUNTERS BOSS</span>' : '';
-        var rankLbl = " R" + traitRank(activeTrId);
-        insp.innerHTML =
-          '<div class="dd-insp-top">' +
-            '<span class="dd-insp-title" style="color:' + cRar.col + '">' + host.escapeHtml(curIt.name) + (selGear.kind === "eq" && cSlotTemp ? (" +" + cSlotTemp) : "") + '</span>' +
-            '<span class="dd-insp-pwr">' + ctrBadge + pwrHtml + '</span>' +
-          '</div>' +
-          '<div class="dd-insp-trait"><b style="color:' + cTr.col + '">✦ ' + cTr.name + rankLbl + '</b><span>' + cTr.desc + '</span></div>' +
-          setLineHtml;
 
-        var rfCost = reforgeCost();
-        var canRf = dd.gold >= rfCost;
-        var acts = document.createElement("div");
-        acts.className = "dd-insp-actions";
-        if (selGear.kind === "sat") {
-          var sIdx = selGear.key;
-          var salGain = (curIt.rarity || 1) + 2;
-          acts.innerHTML =
-            '<button class="dd-act-btn" data-do="eq">EQUIP (KEEPS +' + cSlotTemp + ')</button>' +
-            '<button class="dd-act-btn ghost" data-do="sal">SALVAGE +' + salGain + '</button>' +
-            (dd.satchel.length > 1 ? '<button class="dd-act-btn ghost" data-do="sal_all">CLEAR</button>' : '');
-          acts.querySelector("[data-do='eq']").addEventListener("click", function (e) {
-            e.stopPropagation();
-            var prev = dd.gear[curIt.slot];
-            dd.gear[curIt.slot] = curIt;
-            if (curIt.setId) unlockTransmog(curIt.setId);
-            if (curIt.trait) grantTalentCopy(curIt.slot, curIt.trait, true);
-            dd.satchel.splice(sIdx, 1);
-            if (prev) dd.satchel.push(prev);
-            selGear = { kind: "eq", key: curIt.slot };
-            hero.hp = heroStats().maxHp;
-            sfx("click");
-            persist(); renderDrawer(); updateHud();
-          });
-          acts.querySelector("[data-do='sal']").addEventListener("click", function (e) {
-            e.stopPropagation();
-            dd.shards += salGain;
-            dd.satchel.splice(sIdx, 1);
-            selGear = dd.satchel.length ? { kind: "sat", key: Math.min(sIdx, dd.satchel.length - 1) } : { kind: "eq", key: "weapon" };
-            persist(); renderDrawer(); updateHud();
-          });
-          var salAllBtn = acts.querySelector("[data-do='sal_all']");
-          if (salAllBtn) {
-            salAllBtn.addEventListener("click", function (e) {
+      if (selGear.kind === "uber") {
+        // Inline Chase Uber Talent Selector (no separate tab needed!)
+        var uGrid = document.createElement("div");
+        uGrid.className = "dd-uber-grid compact";
+        var uList = D.UBER_TALENTS || [];
+        for (var ui = 0; ui < uList.length; ui++) {
+          (function (ub) {
+            var owned = (dd.uberTalents || []).indexOf(ub.id) !== -1;
+            var active = dd.equippedUber === ub.id;
+            var canGoldBuy = !owned && ub.goldUnlock && dd.gold >= ub.goldUnlock;
+            var card = document.createElement("div");
+            card.className = "dd-uber-card" + (owned ? "" : " locked") + (active ? " active" : "");
+            card.style.borderColor = active ? ub.col : "";
+            card.innerHTML =
+              '<div class="dd-uber-top"><b style="color:' + (owned ? ub.col : "#a8947a") + '">' + ub.ico + ' ' + ub.name + '</b>' +
+                (owned
+                  ? ('<button class="dd-act-btn' + (active ? " gold" : "") + '" data-ub="equip">' + (active ? "ON ✓" : "SLOT") + '</button>')
+                  : (ub.goldUnlock
+                    ? ('<button class="dd-act-btn gold' + (canGoldBuy ? "" : " muted") + '" data-ub="buy">' + fmtNum(ub.goldUnlock) + 'G</button>')
+                    : '<span class="dd-bounty-wip">🔒</span>')) +
+              '</div>' +
+              '<div class="dd-uber-desc">' + host.escapeHtml(ub.desc) + '</div>' +
+              '<div class="dd-uber-src">' + host.escapeHtml(owned ? "UNLOCKED" : ub.unlockText) + '</div>';
+            var eqB = card.querySelector("[data-ub='equip']");
+            if (eqB) {
+              eqB.addEventListener("click", function (e) {
+                e.stopPropagation();
+                dd.equippedUber = active ? null : ub.id;
+                sfx("click");
+                hero.hp = heroStats().maxHp;
+                persist(); renderDrawer(); updateHud();
+              });
+            }
+            var buyB = card.querySelector("[data-ub='buy']");
+            if (buyB) {
+              buyB.addEventListener("click", function (e) {
+                e.stopPropagation();
+                if (!canGoldBuy) return;
+                dd.gold -= ub.goldUnlock;
+                unlockUber(ub.id, false);
+                dd.equippedUber = ub.id;
+                persist(); renderDrawer(); updateHud();
+              });
+            }
+            uGrid.appendChild(card);
+          })(uList[ui]);
+        }
+        insp.appendChild(uGrid);
+      } else {
+        var curIt = selGear.kind === "sat" ? dd.satchel[selGear.key] : dd.gear[selGear.key];
+        if (curIt) {
+          var cRar = D.RARITIES[curIt.rarity || 0] || D.RARITIES[0];
+          var cSlotTemp = (dd.slotTemper && dd.slotTemper[curIt.slot]) || 0;
+          var activeTrId = selGear.kind === "eq" ? activeSlotTrait(curIt.slot) : curIt.trait;
+          var cTr = getTrait(curIt.slot, activeTrId);
+          var cSet = curIt.setId ? getSetById(curIt.setId) : null;
+          var pwr = itemEffPower(curIt, true);
+          var pwrHtml = '<span>PWR ' + fmtNum(pwr) + '</span>';
+          if (selGear.kind === "sat") {
+            var delta = itemEffPower(curIt, true) - itemEffPower(dd.gear[curIt.slot], true);
+            if (delta !== 0) {
+              pwrHtml += '<span class="' + (delta > 0 ? "up" : "down") + '">' + (delta > 0 ? ("+" + fmtNum(delta) + " ▲") : ("-" + fmtNum(Math.abs(delta)) + " ▼")) + '</span>';
+            }
+          }
+          var setLineHtml = "";
+          if (cSet) {
+            var eqCnt = setCounts[cSet.id] || 0;
+            setLineHtml =
+              '<div class="dd-insp-set">' +
+                '<b style="color:' + cSet.col + '">✦ ' + cSet.name + ' (' + eqCnt + '/4)</b>' +
+                '<span class="' + (eqCnt >= 2 ? "lit" : "") + '">(2) ' + cSet.bonus2 + '</span>' +
+                '<span class="' + (eqCnt >= 4 ? "lit" : "") + '">(4) ' + cSet.bonus4 + '</span>' +
+              '</div>';
+          }
+          var ctrBadge = isTraitBossCounter(activeTrId) ? '<span class="dd-ctr-pill">✓ COUNTERS BOSS</span>' : '';
+          var curRank = traitRank(activeTrId);
+          insp.innerHTML =
+            '<div class="dd-insp-top">' +
+              '<span class="dd-insp-title" style="color:' + cRar.col + '">' + host.escapeHtml(curIt.name) + (selGear.kind === "eq" && cSlotTemp ? (" +" + cSlotTemp) : "") + '</span>' +
+              '<span class="dd-insp-pwr">' + ctrBadge + pwrHtml + '</span>' +
+            '</div>' +
+            '<div class="dd-insp-trait"><b style="color:' + cTr.col + '">✦ ' + cTr.name + ' R' + curRank + '</b><span>' + cTr.desc + '</span></div>' +
+            setLineHtml;
+
+          var acts = document.createElement("div");
+          acts.className = "dd-insp-actions";
+          if (selGear.kind === "sat") {
+            var sIdx = selGear.key;
+            var salGain = (curIt.rarity || 1) + 2;
+            acts.innerHTML =
+              '<button class="dd-act-btn" data-do="eq">EQUIP (KEEPS +' + cSlotTemp + ')</button>' +
+              '<button class="dd-act-btn ghost" data-do="sal">SALVAGE +' + salGain + '✦</button>' +
+              (dd.satchel.length > 1 ? '<button class="dd-act-btn ghost" data-do="sal_all">CLEAR BAG</button>' : '');
+            acts.querySelector("[data-do='eq']").addEventListener("click", function (e) {
               e.stopPropagation();
-              var totalS = 0;
-              for (var k = 0; k < dd.satchel.length; k++) totalS += (dd.satchel[k].rarity || 1) + 2;
-              dd.shards += totalS;
-              dd.satchel = [];
-              unseenLoot = 0;
-              selGear = { kind: "eq", key: "weapon" };
+              var prev = dd.gear[curIt.slot];
+              dd.gear[curIt.slot] = curIt;
+              if (curIt.setId) unlockTransmog(curIt.setId);
+              if (curIt.trait) grantTalentCopy(curIt.slot, curIt.trait, true);
+              dd.satchel.splice(sIdx, 1);
+              if (prev) dd.satchel.push(prev);
+              selGear = { kind: "eq", key: curIt.slot };
+              hero.hp = heroStats().maxHp;
+              sfx("click");
               persist(); renderDrawer(); updateHud();
             });
-          }
-        } else {
-          var tCost = 4 + cSlotTemp * 3;
-          var nextIsMw = ((cSlotTemp + 1) % 4 === 0);
-          var canT = dd.shards >= tCost;
-          acts.innerHTML =
-            '<button class="dd-act-btn' + (canT ? (nextIsMw ? " gold" : "") : " muted") + '" data-do="tmp">' + (nextIsMw ? "★ MASTERWORK +25%" : "TEMPER SLOT +14%") + ' · ' + tCost + '✦</button>' +
-            '<button class="dd-act-btn gold" data-do="tal">SWAP TALENT</button>';
-          acts.querySelector("[data-do='tmp']").addEventListener("click", function (e) {
-            e.stopPropagation();
-            if (dd.shards < tCost) return;
-            dd.shards -= tCost;
-            ensureTalents();
-            dd.slotTemper[curIt.slot] = cSlotTemp + 1;
-            curIt.temper = dd.slotTemper[curIt.slot];
-            hero.hp = heroStats().maxHp;
-            if (nextIsMw) {
-              sfx("levelUp");
-              pushPop(480, 165, "★ MASTERWORK +" + dd.slotTemper[curIt.slot] + " (" + D.SLOT_LABELS[curIt.slot] + ")!", "#fde047", 2.2, true);
-            } else {
-              sfx("click");
+            acts.querySelector("[data-do='sal']").addEventListener("click", function (e) {
+              e.stopPropagation();
+              dd.shards += salGain;
+              dd.satchel.splice(sIdx, 1);
+              selGear = dd.satchel.length ? { kind: "sat", key: Math.min(sIdx, dd.satchel.length - 1) } : { kind: "eq", key: "weapon" };
+              persist(); renderDrawer(); updateHud();
+            });
+            var salAllBtn = acts.querySelector("[data-do='sal_all']");
+            if (salAllBtn) {
+              salAllBtn.addEventListener("click", function (e) {
+                e.stopPropagation();
+                var totalS = 0;
+                for (var k = 0; k < dd.satchel.length; k++) totalS += (dd.satchel[k].rarity || 1) + 2;
+                dd.shards += totalS;
+                dd.satchel = [];
+                unseenLoot = 0;
+                selGear = { kind: "eq", key: "weapon" };
+                persist(); renderDrawer(); updateHud();
+              });
             }
-            trackBounty("forge", 1);
-            checkUberAchievements(false);
-            persist(); renderDrawer(); updateHud();
-          });
-          acts.querySelector("[data-do='tal']").addEventListener("click", function (e) {
-            e.stopPropagation();
-            talentSlotFilter = curIt.slot;
-            drawerTab = "talents";
-            renderDrawer();
-          });
+            insp.appendChild(acts);
+          } else {
+            var tCost = 4 + cSlotTemp * 3;
+            var nextIsMw = ((cSlotTemp + 1) % 4 === 0);
+            var canT = dd.shards >= tCost;
+            var activeRec = dd.talents[activeTrId];
+            var infCost = talentInfuseCost(curRank);
+            var canInf = activeRec && curRank < 5 && dd.gold >= infCost;
+            acts.innerHTML =
+              '<button class="dd-act-btn' + (canT ? (nextIsMw ? " gold" : "") : " muted") + '" data-do="tmp">' + (nextIsMw ? "★ MASTERWORK +25%" : "TEMPER +14%") + ' · ' + tCost + '✦</button>' +
+              (curRank < 5
+                ? '<button class="dd-act-btn gold' + (canInf ? "" : " muted") + '" data-do="inf">RANK UP R' + (curRank + 1) + ' · ' + fmtNum(infCost) + 'G</button>'
+                : '<span class="dd-bounty-done" style="align-self:center;font-size:10px">★ TALENT MAX R5</span>');
+            acts.querySelector("[data-do='tmp']").addEventListener("click", function (e) {
+              e.stopPropagation();
+              if (dd.shards < tCost) return;
+              dd.shards -= tCost;
+              dd.slotTemper[curIt.slot] = cSlotTemp + 1;
+              curIt.temper = dd.slotTemper[curIt.slot];
+              hero.hp = heroStats().maxHp;
+              if (nextIsMw) {
+                sfx("levelUp");
+                pushPop(480, 165, "★ MASTERWORK +" + dd.slotTemper[curIt.slot] + " (" + D.SLOT_LABELS[curIt.slot] + ")!", "#fde047", 2.2, true);
+              } else {
+                sfx("click");
+              }
+              trackBounty("forge", 1);
+              checkUberAchievements(false);
+              persist(); renderDrawer(); updateHud();
+            });
+            var infBtn0 = acts.querySelector("[data-do='inf']");
+            if (infBtn0) {
+              infBtn0.addEventListener("click", function (e) {
+                e.stopPropagation();
+                if (!canInf) return;
+                dd.gold -= infCost;
+                activeRec.rank = Math.min(5, curRank + 1);
+                activeRec.copies = 0;
+                sfx("levelUp");
+                trackBounty("forge", 1);
+                pushPop(480, 155, "★ " + cTr.name.toUpperCase() + " RANK " + activeRec.rank + "!", cTr.col, 2.0, true);
+                persist(); renderDrawer(); updateHud();
+              });
+            }
+            insp.appendChild(acts);
+
+            // Inline Slot Talent Chips (swap any unlocked talent for this slot in 1 tap!)
+            var chipStrip = document.createElement("div");
+            chipStrip.className = "dd-tal-chips";
+            var slotTraits = D.TRAITS[curIt.slot] || [];
+            for (var tc = 0; tc < slotTraits.length; tc++) {
+              (function (tr) {
+                var ownedT = !!dd.talents[tr.id];
+                var eqT = activeTrId === tr.id;
+                var ctrT = isTraitBossCounter(tr.id);
+                var ch = document.createElement("button");
+                ch.className = "dd-tal-chip" + (eqT ? " active" : "") + (ownedT ? "" : " locked") + (ctrT ? " boss-ctr" : "");
+                ch.style.borderColor = eqT ? tr.col : "";
+                ch.title = ownedT ? (tr.name + " (R" + traitRank(tr.id) + "): " + tr.desc) : ("Locked — loot a " + D.SLOT_LABELS[curIt.slot] + " with " + tr.name);
+                ch.innerHTML =
+                  '<img src="assets/dungeon/icons/' + tr.id + '.webp" alt="" />' +
+                  '<span>' + tr.short + (ownedT ? (' R' + traitRank(tr.id)) : ' 🔒') + '</span>';
+                ch.addEventListener("click", function (e) {
+                  e.stopPropagation();
+                  if (!ownedT || eqT) return;
+                  dd.equippedTalents[curIt.slot] = tr.id;
+                  sfx("click");
+                  hero.hp = heroStats().maxHp;
+                  persist(); renderDrawer(); updateHud();
+                });
+                chipStrip.appendChild(ch);
+              })(slotTraits[tc]);
+            }
+            insp.appendChild(chipStrip);
+          }
         }
-        insp.appendChild(acts);
       }
       rcol.appendChild(insp);
       wrap.appendChild(rcol);
       body.appendChild(wrap);
-    } else if (drawerTab === "talents") {
-      // COLLECTIBLE TALENT CODEX + BOSS UBER TALENTS (Carter Point 4 + Josh Gold Sink!)
-      ensureTalents();
-      var tWrap = document.createElement("div");
-      tWrap.className = "dd-talents-wrap";
-
-      var slotBar = document.createElement("div");
-      slotBar.className = "dd-act-bar";
-      for (var tsi = 0; tsi < D.GEAR_SLOTS.length; tsi++) {
-        (function (sl) {
-          var activeT = getTrait(sl, activeSlotTrait(sl));
-          var sb = document.createElement("button");
-          sb.className = "dd-act-tab" + (talentSlotFilter === sl ? " active" : "");
-          sb.innerHTML = D.SLOT_LABELS[sl] + ' · <span style="color:' + activeT.col + '">' + activeT.short + ' R' + traitRank(activeT.id) + '</span>';
-          sb.addEventListener("click", function (e) {
-            e.stopPropagation();
-            talentSlotFilter = sl;
-            renderDrawer();
-          });
-          slotBar.appendChild(sb);
-        })(D.GEAR_SLOTS[tsi]);
-      }
-      tWrap.appendChild(slotBar);
-
-      var tList = D.TRAITS[talentSlotFilter] || [];
-      var tGrid = document.createElement("div");
-      tGrid.className = "dd-talent-grid";
-      var curSlotted = activeSlotTrait(talentSlotFilter);
-      for (var ti3 = 0; ti3 < tList.length; ti3++) {
-        (function (tr) {
-          var rec = dd.talents[tr.id];
-          var unlocked = !!rec;
-          var isEq = curSlotted === tr.id;
-          var rank = unlocked ? Math.max(1, Math.min(5, rec.rank || 1)) : 0;
-          var copies = unlocked ? (rec.copies || 0) : 0;
-          var need = rank * 3;
-          var infCost = talentInfuseCost(rank);
-          var canInf = unlocked && rank < 5 && dd.gold >= infCost;
-          var isCtr = isTraitBossCounter(tr.id);
-          var card = document.createElement("div");
-          card.className = "dd-talent-card" + (unlocked ? "" : " locked") + (isEq ? " active" : "") + (isCtr ? " boss-ctr" : "");
-          card.innerHTML =
-            '<div class="dd-tal-head">' +
-              '<img class="dd-tal-ico" src="assets/dungeon/icons/' + tr.id + '.webp" alt="" />' +
-              '<div class="dd-tal-meta">' +
-                '<b style="color:' + (unlocked ? tr.col : "#78716c") + '">' + tr.name + (unlocked ? (" · R" + rank) : " · LOCKED") + '</b>' +
-                '<span>' + tr.desc + '</span>' +
-              '</div>' +
-            '</div>' +
-            '<div class="dd-tal-foot">' +
-              (unlocked
-                ? ('<span class="dd-tal-prog">' + (rank >= 5 ? "★ MAX RANK (+40%)" : ("Copies " + copies + "/" + need + " · +" + ((rank - 1) * 10) + "%")) + (isCtr ? ' · <em>✓ BOSS</em>' : '') + '</span>' +
-                   '<div class="dd-tal-btns">' +
-                     (isEq ? '<span class="dd-bounty-done">SLOTTED</span>' : '<button class="dd-act-btn" data-tdo="slot">SLOT</button>') +
-                     (rank < 5 ? '<button class="dd-act-btn gold' + (canInf ? "" : " muted") + '" data-tdo="infuse">RANK UP · ' + fmtNum(infCost) + 'G</button>' : '') +
-                   '</div>')
-                : '<span class="dd-tal-prog">🔒 Loot or Forge any ' + D.SLOT_LABELS[talentSlotFilter] + ' with this trait to unlock</span>') +
-            '</div>';
-          var slotBtn = card.querySelector("[data-tdo='slot']");
-          if (slotBtn) {
-            slotBtn.addEventListener("click", function (e) {
-              e.stopPropagation();
-              dd.equippedTalents[talentSlotFilter] = tr.id;
-              sfx("click");
-              hero.hp = heroStats().maxHp;
-              persist(); renderDrawer(); updateHud();
-            });
-          }
-          var infBtn = card.querySelector("[data-tdo='infuse']");
-          if (infBtn) {
-            infBtn.addEventListener("click", function (e) {
-              e.stopPropagation();
-              if (!canInf) return;
-              dd.gold -= infCost;
-              rec.rank = Math.min(5, rank + 1);
-              rec.copies = 0;
-              sfx("levelUp");
-              trackBounty("forge", 1);
-              pushPop(480, 155, "★ " + tr.name.toUpperCase() + " INFUSED TO R" + rec.rank + "!", tr.col, 2.0, true);
-              persist(); renderDrawer(); updateHud();
-            });
-          }
-          tGrid.appendChild(card);
-        })(tList[ti3]);
-      }
-      tWrap.appendChild(tGrid);
-
-      // Chase Uber Boss Talents (Diablo Uber / WoW Achievement Slot!)
-      var uHead = document.createElement("div");
-      uHead.className = "dd-codex-head";
-      uHead.innerHTML = '<b>✦ UBER TALENTS (' + (dd.uberTalents || []).length + '/' + (D.UBER_TALENTS || []).length + ')</b><span>Slot 1 rule-breaking Chase Talent · Earned via Rare Boss Drops or Achievements</span>';
-      tWrap.appendChild(uHead);
-
-      var uGrid = document.createElement("div");
-      uGrid.className = "dd-uber-grid";
-      var uList = D.UBER_TALENTS || [];
-      for (var ui = 0; ui < uList.length; ui++) {
-        (function (ub) {
-          var owned = (dd.uberTalents || []).indexOf(ub.id) !== -1;
-          var active = dd.equippedUber === ub.id;
-          var canGoldBuy = !owned && ub.goldUnlock && dd.gold >= ub.goldUnlock;
-          var card = document.createElement("div");
-          card.className = "dd-uber-card" + (owned ? "" : " locked") + (active ? " active" : "");
-          card.style.borderColor = active ? ub.col : "";
-          card.innerHTML =
-            '<div class="dd-uber-top"><b style="color:' + (owned ? ub.col : "#a8947a") + '">' + ub.ico + ' ' + ub.name + '</b>' +
-              (owned
-                ? ('<button class="dd-act-btn' + (active ? " gold" : "") + '" data-ub="equip">' + (active ? "ACTIVE ✓" : "SLOT") + '</button>')
-                : (ub.goldUnlock
-                  ? ('<button class="dd-act-btn gold' + (canGoldBuy ? "" : " muted") + '" data-ub="buy">' + fmtNum(ub.goldUnlock) + 'G</button>')
-                  : '<span class="dd-bounty-wip">🔒</span>')) +
-            '</div>' +
-            '<div class="dd-uber-desc">' + host.escapeHtml(ub.desc) + '</div>' +
-            '<div class="dd-uber-src">' + host.escapeHtml(owned ? "UNLOCKED" : ub.unlockText) + '</div>';
-          var eqB = card.querySelector("[data-ub='equip']");
-          if (eqB) {
-            eqB.addEventListener("click", function (e) {
-              e.stopPropagation();
-              dd.equippedUber = active ? null : ub.id;
-              sfx("click");
-              hero.hp = heroStats().maxHp;
-              persist(); renderDrawer(); updateHud();
-            });
-          }
-          var buyB = card.querySelector("[data-ub='buy']");
-          if (buyB) {
-            buyB.addEventListener("click", function (e) {
-              e.stopPropagation();
-              if (!canGoldBuy) return;
-              dd.gold -= ub.goldUnlock;
-              unlockUber(ub.id, false);
-              dd.equippedUber = ub.id;
-              persist(); renderDrawer(); updateHud();
-            });
-          }
-          uGrid.appendChild(card);
-        })(uList[ui]);
-      }
-      tWrap.appendChild(uGrid);
-      body.appendChild(tWrap);
     } else if (drawerTab === "party") {
+      var pHint = document.createElement("div");
+      pHint.className = "dd-tab-hint";
+      pHint.innerHTML = '<span>Pick your <b>Hero Class</b> and any <b>2 Companions</b>. Green <b>✓ BOSS</b> badges counter the current Gatekeeper.</span>';
+      body.appendChild(pHint);
       var pWrap = document.createElement("div");
       pWrap.className = "dd-party";
 
@@ -2540,277 +2551,363 @@
       }
       pWrap.appendChild(cRow);
       body.appendChild(pWrap);
-    } else if (drawerTab === "vault") {
-      // COLLECTOR VAULT: WoW-style Collectible Mounts, Full Act Set Transmogs & Legacy Relics!
-      if (!dd.collection) dd.collection = { mounts: [], transmogs: [] };
-      var vWrap = document.createElement("div");
-      vWrap.className = "dd-vault-wrap";
-      var totalCol = (D.MOUNTS.length + D.TRANSMOGS.length + (dd.legacyRelic ? 1 : 0));
-      var ownedCol = dd.collection.mounts.length + dd.collection.transmogs.length + (dd.legacyRelic ? 1 : 0);
-
-      var vHead = document.createElement("div");
-      vHead.className = "dd-vault-head";
-      vHead.innerHTML =
-        '<span>✦ COLLECTION VAULT · <b>' + ownedCol + ' / ' + totalCol + '</b> UNLOCKED</span>' +
-        (dd.legacyRelic ? '<button class="dd-auto-pill' + (dd.legacyRelic.active ? " on" : "") + '">👑 CROWN: ' + (dd.legacyRelic.active ? "ON" : "OFF") + '</button>' : '');
-      var crBtn = vHead.querySelector("button");
-      if (crBtn) {
-        crBtn.addEventListener("click", function (e) {
-          e.stopPropagation();
-          dd.legacyRelic.active = !dd.legacyRelic.active;
-          persist(); renderDrawer(); updateHud();
-        });
-      }
-      vWrap.appendChild(vHead);
-
-      var mRow = document.createElement("div");
-      mRow.className = "dd-vault-grid";
-      for (var mi = 0; mi < D.MOUNTS.length; mi++) {
-        (function (mt) {
-          var owned = dd.collection.mounts.indexOf(mt.id) !== -1;
-          var active = dd.equippedMount === mt.id;
-          var card = document.createElement("button");
-          card.className = "dd-vault-card" + (owned ? "" : " locked") + (active ? " active" : "");
-          card.style.borderColor = active ? mt.col : "";
-          var artHtml = '<img src="' + mt.sprite + '" alt="' + mt.name + '" />';
-          card.innerHTML =
-            '<div class="dd-vault-art">' + artHtml + (active ? '<span class="dd-comp-check">✓</span>' : '') + '</div>' +
-            '<b style="color:' + (owned ? mt.col : "#78716c") + '">' + mt.name + '</b>' +
-            '<span>' + (owned ? (active ? "SUMMONED" : "TAP TO MOUNT") : ("🔒 " + mt.source)) + '</span>';
-          card.addEventListener("click", function (e) {
+    } else {
+      // WORLD: Unified Realms · Daily Bounties · Vault Cosmetics · Bestiary (clean 4-pill sub-bar!)
+      var readyB = unclaimedBounties();
+      var wSubBar = document.createElement("div");
+      wSubBar.className = "dd-world-subbar";
+      var wSubs = [
+        { id: "realms", label: "❖ REALMS" },
+        { id: "bounties", label: readyB > 0 ? ("⚔ BOUNTIES (" + readyB + ")") : "⚔ BOUNTIES" },
+        { id: "vault", label: "👑 VAULT" },
+        { id: "bestiary", label: "📖 BESTIARY" }
+      ];
+      for (var wsi = 0; wsi < wSubs.length; wsi++) {
+        (function (ws) {
+          var wb = document.createElement("button");
+          wb.className = "dd-act-tab" + (worldSub === ws.id ? " active" : "");
+          wb.textContent = ws.label;
+          wb.addEventListener("click", function (e) {
             e.stopPropagation();
-            if (!owned) return;
-            dd.equippedMount = active ? null : mt.id;
+            worldSub = ws.id;
+            renderDrawer();
+          });
+          wSubBar.appendChild(wb);
+        })(wSubs[wsi]);
+      }
+      body.appendChild(wSubBar);
+
+      if (worldSub === "vault") {
+        if (!dd.collection) dd.collection = { mounts: [], transmogs: [] };
+        var vWrap = document.createElement("div");
+        vWrap.className = "dd-vault-wrap";
+        var totalCol = (D.MOUNTS.length + D.TRANSMOGS.length + (dd.legacyRelic ? 1 : 0));
+        var ownedCol = dd.collection.mounts.length + dd.collection.transmogs.length + (dd.legacyRelic ? 1 : 0);
+
+        var vHead = document.createElement("div");
+        vHead.className = "dd-vault-head";
+        vHead.innerHTML =
+          '<span>✦ COSMETICS · <b>' + ownedCol + ' / ' + totalCol + '</b> UNLOCKED (Mounts &amp; Armor Looks)</span>' +
+          (dd.legacyRelic ? '<button class="dd-auto-pill' + (dd.legacyRelic.active ? " on" : "") + '">👑 CROWN: ' + (dd.legacyRelic.active ? "ON" : "OFF") + '</button>' : '');
+        var crBtn = vHead.querySelector("button");
+        if (crBtn) {
+          crBtn.addEventListener("click", function (e) {
+            e.stopPropagation();
+            dd.legacyRelic.active = !dd.legacyRelic.active;
             persist(); renderDrawer(); updateHud();
           });
-          mRow.appendChild(card);
-        })(D.MOUNTS[mi]);
-      }
-      vWrap.appendChild(mRow);
+        }
+        vWrap.appendChild(vHead);
 
-      var tRow = document.createElement("div");
-      tRow.className = "dd-vault-grid";
-      for (var ti2 = 0; ti2 < D.TRANSMOGS.length; ti2++) {
-        (function (tm) {
-          var owned = dd.collection.transmogs.indexOf(tm.id) !== -1;
-          var active = dd.equippedTransmog === tm.id;
-          var card = document.createElement("button");
-          card.className = "dd-vault-card" + (owned ? "" : " locked") + (active ? " active" : "");
-          card.style.borderColor = active ? tm.col : "";
-          var artHtml = '<img src="' + tm.sprite + '" alt="' + tm.name + '" />';
-          card.innerHTML =
-            '<div class="dd-vault-art">' + artHtml + (active ? '<span class="dd-comp-check">✓</span>' : '') + '</div>' +
-            '<b style="color:' + (owned ? tm.col : "#78716c") + '">' + tm.name + '</b>' +
-            '<span>' + (owned ? (active ? "TRANSMOG ON" : "WEAR LOOK") : ("🔒 " + tm.source)) + '</span>';
-          card.addEventListener("click", function (e) {
-            e.stopPropagation();
-            if (!owned) return;
-            dd.equippedTransmog = active ? null : tm.id;
-            persist(); renderDrawer(); updateHud();
-          });
-          tRow.appendChild(card);
-        })(D.TRANSMOGS[ti2]);
-      }
-      vWrap.appendChild(tRow);
-      body.appendChild(vWrap);
-    } else if (drawerTab === "codex") {
-      // CODEX: Daily Bounties + Act I–V Bestiary (50 Gatekeepers + Biome Monsters)
-      var cWrap = document.createElement("div");
-      cWrap.className = "dd-codex-wrap";
-
-      var bData = ensureBounties();
-      var bHead = document.createElement("div");
-      bHead.className = "dd-codex-head";
-      bHead.innerHTML = '<b>⚔ DAILY BOUNTIES</b><span>' + host.escapeHtml(bData.day) + ' · Resets at local midnight</span>';
-      cWrap.appendChild(bHead);
-
-      var bRow = document.createElement("div");
-      bRow.className = "dd-bounty-row";
-      for (var bi0 = 0; bi0 < bData.list.length; bi0++) {
-        (function (bItem) {
-          var done = bItem.prog >= bItem.goal;
-          var pct = Math.min(100, Math.round((bItem.prog / Math.max(1, bItem.goal)) * 100));
-          var card = document.createElement("div");
-          card.className = "dd-bounty-card" + (bItem.claimed ? " claimed" : (done ? " ready" : ""));
-          card.innerHTML =
-            '<div class="dd-bounty-lbl">' + host.escapeHtml(bItem.label) + '</div>' +
-            '<div class="dd-bounty-bar"><div class="dd-bounty-fill" style="width:' + pct + '%"></div></div>' +
-            '<div class="dd-bounty-foot">' +
-              '<span>' + bItem.prog + '/' + bItem.goal + ' · ' + bItem.gold + 'G + ' + bItem.shards + '✦</span>' +
-              (bItem.claimed
-                ? '<span class="dd-bounty-done">✓ CLAIMED</span>'
-                : (done
-                  ? '<button class="dd-act-btn gold dd-bounty-claim" type="button">CLAIM</button>'
-                  : '<span class="dd-bounty-wip">IN PROGRESS</span>')) +
-            '</div>';
-          var clBtn = card.querySelector(".dd-bounty-claim");
-          if (clBtn) {
-            clBtn.addEventListener("click", function (e) {
+        var mRow = document.createElement("div");
+        mRow.className = "dd-vault-grid";
+        for (var mi = 0; mi < D.MOUNTS.length; mi++) {
+          (function (mt) {
+            var owned = dd.collection.mounts.indexOf(mt.id) !== -1;
+            var active = dd.equippedMount === mt.id;
+            var card = document.createElement("button");
+            card.className = "dd-vault-card" + (owned ? "" : " locked") + (active ? " active" : "");
+            card.style.borderColor = active ? mt.col : "";
+            card.innerHTML =
+              '<div class="dd-vault-art"><img src="' + mt.sprite + '" alt="' + mt.name + '" />' + (active ? '<span class="dd-comp-check">✓</span>' : '') + '</div>' +
+              '<b style="color:' + (owned ? mt.col : "#78716c") + '">' + mt.name + '</b>' +
+              '<span>' + (owned ? (active ? "SUMMONED" : "TAP TO MOUNT") : ("🔒 " + mt.source)) + '</span>';
+            card.addEventListener("click", function (e) {
               e.stopPropagation();
-              if (bItem.claimed || bItem.prog < bItem.goal) return;
-              bItem.claimed = true;
-              dd.gold += bItem.gold;
-              dd.shards += bItem.shards;
-              if (!dd.stats) dd.stats = { synergies: 0, bountiesClaimed: 0, weatherKills: 0 };
-              dd.stats.bountiesClaimed = (dd.stats.bountiesClaimed || 0) + 1;
-              checkUberAchievements(false);
-              sfx("bounty");
-              pushPop(480, 170, "✦ BOUNTY CLAIMED: +" + fmtNum(bItem.gold) + "G · +" + bItem.shards + " SHARDS!", "#fde047", 2.4, true);
+              if (!owned) return;
+              dd.equippedMount = active ? null : mt.id;
               persist(); renderDrawer(); updateHud();
             });
+            mRow.appendChild(card);
+          })(D.MOUNTS[mi]);
+        }
+        vWrap.appendChild(mRow);
+
+        var tRow = document.createElement("div");
+        tRow.className = "dd-vault-grid";
+        for (var ti2 = 0; ti2 < D.TRANSMOGS.length; ti2++) {
+          (function (tm) {
+            var owned = dd.collection.transmogs.indexOf(tm.id) !== -1;
+            var active = dd.equippedTransmog === tm.id;
+            var card = document.createElement("button");
+            card.className = "dd-vault-card" + (owned ? "" : " locked") + (active ? " active" : "");
+            card.style.borderColor = active ? tm.col : "";
+            card.innerHTML =
+              '<div class="dd-vault-art"><img src="' + tm.sprite + '" alt="' + tm.name + '" />' + (active ? '<span class="dd-comp-check">✓</span>' : '') + '</div>' +
+              '<b style="color:' + (owned ? tm.col : "#78716c") + '">' + tm.name + '</b>' +
+              '<span>' + (owned ? (active ? "TRANSMOG ON" : "WEAR LOOK") : ("🔒 " + tm.source)) + '</span>';
+            card.addEventListener("click", function (e) {
+              e.stopPropagation();
+              if (!owned) return;
+              dd.equippedTransmog = active ? null : tm.id;
+              persist(); renderDrawer(); updateHud();
+            });
+            tRow.appendChild(card);
+          })(D.TRANSMOGS[ti2]);
+        }
+        vWrap.appendChild(tRow);
+        body.appendChild(vWrap);
+      } else if (worldSub === "bounties") {
+        var cWrap = document.createElement("div");
+        cWrap.className = "dd-codex-wrap";
+        var bData = ensureBounties();
+        var bHead = document.createElement("div");
+        bHead.className = "dd-codex-head";
+        bHead.innerHTML = '<b>⚔ DAILY BOUNTIES</b><span>' + host.escapeHtml(bData.day) + ' · Free Gold &amp; Shards · Resets at midnight</span>';
+        cWrap.appendChild(bHead);
+
+        var bRow = document.createElement("div");
+        bRow.className = "dd-bounty-row";
+        for (var bi0 = 0; bi0 < bData.list.length; bi0++) {
+          (function (bItem) {
+            var done = bItem.prog >= bItem.goal;
+            var pct = Math.min(100, Math.round((bItem.prog / Math.max(1, bItem.goal)) * 100));
+            var card = document.createElement("div");
+            card.className = "dd-bounty-card" + (bItem.claimed ? " claimed" : (done ? " ready" : ""));
+            card.innerHTML =
+              '<div class="dd-bounty-lbl">' + host.escapeHtml(bItem.label) + '</div>' +
+              '<div class="dd-bounty-bar"><div class="dd-bounty-fill" style="width:' + pct + '%"></div></div>' +
+              '<div class="dd-bounty-foot">' +
+                '<span>' + bItem.prog + '/' + bItem.goal + ' · ' + fmtNum(bItem.gold) + 'G + ' + bItem.shards + '✦</span>' +
+                (bItem.claimed
+                  ? '<span class="dd-bounty-done">✓ CLAIMED</span>'
+                  : (done
+                    ? '<button class="dd-act-btn gold dd-bounty-claim" type="button">CLAIM</button>'
+                    : '<span class="dd-bounty-wip">IN PROGRESS</span>')) +
+              '</div>';
+            var clBtn = card.querySelector(".dd-bounty-claim");
+            if (clBtn) {
+              clBtn.addEventListener("click", function (e) {
+                e.stopPropagation();
+                if (bItem.claimed || bItem.prog < bItem.goal) return;
+                bItem.claimed = true;
+                dd.gold += bItem.gold;
+                dd.shards += bItem.shards;
+                if (!dd.stats) dd.stats = { synergies: 0, bountiesClaimed: 0, weatherKills: 0 };
+                dd.stats.bountiesClaimed = (dd.stats.bountiesClaimed || 0) + 1;
+                checkUberAchievements(false);
+                sfx("bounty");
+                pushPop(480, 170, "✦ BOUNTY CLAIMED: +" + fmtNum(bItem.gold) + "G · +" + bItem.shards + " SHARDS!", "#fde047", 2.4, true);
+                persist(); renderDrawer(); updateHud();
+              });
+            }
+            bRow.appendChild(card);
+          })(bData.list[bi0]);
+        }
+        cWrap.appendChild(bRow);
+        body.appendChild(cWrap);
+      } else if (worldSub === "bestiary") {
+        var bWrap = document.createElement("div");
+        bWrap.className = "dd-codex-wrap";
+        var compActs = completedBestiaryActs();
+        var bossesMap = (dd.bestiary && dd.bestiary.bosses) || {};
+        var enemiesMap = (dd.bestiary && dd.bestiary.enemies) || {};
+        var totalBossesSlain = Object.keys(bossesMap).length;
+        var totalEnemiesSlain = Object.keys(enemiesMap).length;
+
+        var bestHead = document.createElement("div");
+        bestHead.className = "dd-codex-head";
+        bestHead.innerHTML =
+          '<b>📖 BESTIARY (' + totalBossesSlain + '/50 BOSSES · ' + totalEnemiesSlain + ' FOES)</b>' +
+          '<span style="color:#34d399">ACT BONUS: +' + (compActs * 2) + '% ATK · +' + (compActs * 5) + '% GOLD (' + compActs + '/5 ACTS)</span>';
+        bWrap.appendChild(bestHead);
+
+        var cActs = D.ACTS || [{ id: 1, name: "ACT I" }];
+        var cActBar = document.createElement("div");
+        cActBar.className = "dd-act-bar";
+        for (var cai = 0; cai < cActs.length; cai++) {
+          (function (ac) {
+            var ab = document.createElement("button");
+            ab.className = "dd-act-tab" + (codexAct === ac.id ? " active" : "");
+            ab.textContent = ac.name;
+            ab.addEventListener("click", function (e) {
+              e.stopPropagation();
+              codexAct = ac.id;
+              renderDrawer();
+            });
+            cActBar.appendChild(ab);
+          })(cActs[cai]);
+        }
+        bWrap.appendChild(cActBar);
+
+        var cGrid = document.createElement("div");
+        cGrid.className = "dd-bestiary-grid";
+        for (var cbi = 0; cbi < D.BIOMES.length; cbi++) {
+          var cbm = D.BIOMES[cbi];
+          if ((cbm.act || 1) !== codexAct) continue;
+          if (cbm.boss) {
+            var bCnt = bossesMap[cbm.boss.name] || 0;
+            var bTrait = D.BOSS_TRAITS[cbm.boss.trait] || D.BOSS_TRAITS.armored;
+            var bCard = document.createElement("div");
+            bCard.className = "dd-best-card boss" + (bCnt > 0 ? " seen" : " unseen");
+            bCard.innerHTML =
+              '<div class="dd-best-art"><img src="' + cbm.boss.sprite + '" alt="" /></div>' +
+              '<div class="dd-best-name">' + (bCnt > 0 ? host.escapeHtml(cbm.boss.name) : "??? (GATEKEEPER)") + '</div>' +
+              '<div class="dd-best-sub" style="color:' + bTrait.col + '">' + bTrait.ico + ' ' + bTrait.label + (bCnt > 0 ? (' · ×' + bCnt) : '') + '</div>';
+            cGrid.appendChild(bCard);
           }
-          bRow.appendChild(card);
-        })(bData.list[bi0]);
-      }
-      cWrap.appendChild(bRow);
-
-      var compActs = completedBestiaryActs();
-      var bossesMap = (dd.bestiary && dd.bestiary.bosses) || {};
-      var enemiesMap = (dd.bestiary && dd.bestiary.enemies) || {};
-      var totalBossesSlain = Object.keys(bossesMap).length;
-      var totalEnemiesSlain = Object.keys(enemiesMap).length;
-
-      var bestHead = document.createElement("div");
-      bestHead.className = "dd-codex-head";
-      bestHead.innerHTML =
-        '<b>📖 BESTIARY (' + totalBossesSlain + '/50 BOSSES · ' + totalEnemiesSlain + ' FOES)</b>' +
-        '<span style="color:#34d399">ACT BONUS: +' + (compActs * 2) + '% ATK · +' + (compActs * 5) + '% GOLD (' + compActs + '/5 ACTS)</span>';
-      cWrap.appendChild(bestHead);
-
-      var cActs = D.ACTS || [{ id: 1, name: "ACT I" }];
-      var cActBar = document.createElement("div");
-      cActBar.className = "dd-act-bar";
-      for (var cai = 0; cai < cActs.length; cai++) {
-        (function (ac) {
-          var ab = document.createElement("button");
-          ab.className = "dd-act-tab" + (codexAct === ac.id ? " active" : "");
-          ab.textContent = ac.name;
-          ab.addEventListener("click", function (e) {
-            e.stopPropagation();
-            codexAct = ac.id;
-            renderDrawer();
-          });
-          cActBar.appendChild(ab);
-        })(cActs[cai]);
-      }
-      cWrap.appendChild(cActBar);
-
-      var cGrid = document.createElement("div");
-      cGrid.className = "dd-bestiary-grid";
-      for (var cbi = 0; cbi < D.BIOMES.length; cbi++) {
-        var cbm = D.BIOMES[cbi];
-        if ((cbm.act || 1) !== codexAct) continue;
-        if (cbm.boss) {
-          var bCnt = bossesMap[cbm.boss.name] || 0;
-          var bTrait = D.BOSS_TRAITS[cbm.boss.trait] || D.BOSS_TRAITS.armored;
-          var bCard = document.createElement("div");
-          bCard.className = "dd-best-card boss" + (bCnt > 0 ? " seen" : " unseen");
-          bCard.innerHTML =
-            '<div class="dd-best-art"><img src="' + cbm.boss.sprite + '" alt="" /></div>' +
-            '<div class="dd-best-name">' + (bCnt > 0 ? host.escapeHtml(cbm.boss.name) : "??? (GATEKEEPER)") + '</div>' +
-            '<div class="dd-best-sub" style="color:' + bTrait.col + '">' + bTrait.ico + ' ' + bTrait.label + (bCnt > 0 ? (' · ×' + bCnt) : '') + '</div>';
-          cGrid.appendChild(bCard);
+          var bEn = Array.isArray(cbm.enemies) ? cbm.enemies : [];
+          var bSprs = cbm.enemySprites || {};
+          var mKeys = ["brute", "swarmer", "cultist"];
+          for (var mk = 0; mk < mKeys.length; mk++) {
+            var mName = bEn[mk];
+            if (!mName) continue;
+            var mCnt = enemiesMap[mName] || 0;
+            var mCard = document.createElement("div");
+            mCard.className = "dd-best-card" + (mCnt > 0 ? " seen" : " unseen");
+            mCard.innerHTML =
+              '<div class="dd-best-art"><img src="' + (bSprs[mKeys[mk]] || D.ENEMY_SPRITES[mKeys[mk]]) + '" alt="" /></div>' +
+              '<div class="dd-best-name">' + (mCnt > 0 ? host.escapeHtml(mName) : "???") + '</div>' +
+              '<div class="dd-best-sub">' + (mCnt > 0 ? ('SLAIN ×' + mCnt) : host.escapeHtml(cbm.name)) + '</div>';
+            cGrid.appendChild(mCard);
+          }
         }
-        var bEn = Array.isArray(cbm.enemies) ? cbm.enemies : [];
-        var bSprs = cbm.enemySprites || {};
-        var mKeys = ["brute", "swarmer", "cultist"];
-        for (var mk = 0; mk < mKeys.length; mk++) {
-          var mName = bEn[mk];
-          if (!mName) continue;
-          var mCnt = enemiesMap[mName] || 0;
-          var mCard = document.createElement("div");
-          mCard.className = "dd-best-card" + (mCnt > 0 ? " seen" : " unseen");
-          mCard.innerHTML =
-            '<div class="dd-best-art"><img src="' + (bSprs[mKeys[mk]] || D.ENEMY_SPRITES[mKeys[mk]]) + '" alt="" /></div>' +
-            '<div class="dd-best-name">' + (mCnt > 0 ? host.escapeHtml(mName) : "???") + '</div>' +
-            '<div class="dd-best-sub">' + (mCnt > 0 ? ('SLAIN ×' + mCnt) : host.escapeHtml(cbm.name)) + '</div>';
-          cGrid.appendChild(mCard);
+        bWrap.appendChild(cGrid);
+        body.appendChild(bWrap);
+      } else {
+        // REALMS: Jump to any unlocked Biome & preview Act Set bonuses
+        var rWrap = document.createElement("div");
+        rWrap.className = "dd-realms-wrap";
+
+        var acts = D.ACTS || [{ id: 1, name: "ACT I" }];
+        var actBar = document.createElement("div");
+        actBar.className = "dd-act-bar";
+        for (var ai = 0; ai < acts.length; ai++) {
+          (function (ac) {
+            var ab = document.createElement("button");
+            ab.className = "dd-act-tab" + (realmAct === ac.id ? " active" : "");
+            ab.textContent = ac.name;
+            ab.addEventListener("click", function (e) {
+              e.stopPropagation();
+              realmAct = ac.id;
+              renderDrawer();
+            });
+            actBar.appendChild(ab);
+          })(acts[ai]);
         }
-      }
-      cWrap.appendChild(cGrid);
-      body.appendChild(cWrap);
-    } else {
-      // REALMS: Compact Crown Toggle + 2x4 Painted Biome Banners
-      var rWrap = document.createElement("div");
-      rWrap.className = "dd-realms-wrap";
+        rWrap.appendChild(actBar);
 
-      if (dd.legacyRelic) {
-        var lr = dd.legacyRelic;
-        var leg = document.createElement("div");
-        leg.className = "dd-legacy-strip";
-        leg.innerHTML =
-          '<span>👑 <b>' + D.LEGACY_RELIC.name + '</b> · Old Spire Floor ' + lr.oldFloor + ' · ' + lr.oldBosses + ' Bosses</span>' +
-          '<button class="dd-auto-pill' + (lr.active ? " on" : "") + '">' + (lr.active ? "CROWN ON" : "CROWN OFF") + '</button>';
-        leg.querySelector("button").addEventListener("click", function (e) {
-          e.stopPropagation();
-          lr.active = !lr.active;
-          persist(); renderDrawer();
-        });
-        rWrap.appendChild(leg);
-      }
+        var actSetInfo = getActSet(realmAct);
+        if (actSetInfo) {
+          var asStrip = document.createElement("div");
+          asStrip.className = "dd-act-set-hint";
+          asStrip.innerHTML =
+            '<b style="color:' + actSetInfo.col + '">✦ ' + actSetInfo.name.toUpperCase() + ' SET</b>' +
+            '<span>(2) ' + actSetInfo.bonus2 + ' · (4) ' + actSetInfo.bonus4 + '</span>';
+          rWrap.appendChild(asStrip);
+        }
 
-      // Act I–V filter strip (10 Realms per Act = 50 Realms total!)
-      var acts = D.ACTS || [{ id: 1, name: "ACT I" }];
-      var actBar = document.createElement("div");
-      actBar.className = "dd-act-bar";
-      for (var ai = 0; ai < acts.length; ai++) {
-        (function (ac) {
-          var ab = document.createElement("button");
-          ab.className = "dd-act-tab" + (realmAct === ac.id ? " active" : "");
-          ab.textContent = ac.name;
-          ab.addEventListener("click", function (e) {
-            e.stopPropagation();
-            realmAct = ac.id;
-            renderDrawer();
-          });
-          actBar.appendChild(ab);
-        })(acts[ai]);
+        var rGrid = document.createElement("div");
+        rGrid.className = "dd-realms-grid";
+        var curBiomeId = activeBiome().id;
+        for (var bi = 0; bi < D.BIOMES.length; bi++) {
+          (function (idx, bm) {
+            if ((bm.act || 1) !== realmAct) return;
+            var startD = idx * 5 + 1;
+            var unlocked = dd.maxDepth >= startD || (dd.ascension > 0) || idx <= 1;
+            var bt = D.BOSS_TRAITS[bm.boss.trait] || D.BOSS_TRAITS.armored;
+            var isCur = bm.id === curBiomeId;
+            var btn = document.createElement("button");
+            btn.className = "dd-realm-banner" + (isCur ? " active" : "") + (unlocked ? "" : " locked");
+            btn.style.backgroundImage = "url('" + bm.bg + "'), linear-gradient(120deg, " + bm.palette.sky + ", " + bm.palette.mid + ")";
+            btn.innerHTML =
+              '<div><div class="dd-rb-name">' + bm.name + '</div>' +
+              '<div class="dd-rb-boss" style="color:' + bt.col + '">' + bm.boss.name + ' · ' + bt.label + '</div></div>' +
+              '<span class="dd-rb-depth">' + (isCur ? "HERE" : (unlocked ? ("D" + startD + "–" + (startD + 4)) : "🔒")) + '</span>';
+            btn.addEventListener("click", function (e) {
+              e.stopPropagation();
+              if (!unlocked || isCur) return;
+              dd.depth = startD;
+              dd.stage = 1;
+              dd.farmingGate = false;
+              spawnWave(host.getSize().w);
+              toggleDrawer(false);
+              persist(); updateHud();
+            });
+            rGrid.appendChild(btn);
+          })(bi, D.BIOMES[bi]);
+        }
+        rWrap.appendChild(rGrid);
+        body.appendChild(rWrap);
       }
-      rWrap.appendChild(actBar);
-
-      var actSetInfo = getActSet(realmAct);
-      if (actSetInfo) {
-        var asStrip = document.createElement("div");
-        asStrip.className = "dd-act-set-hint";
-        asStrip.innerHTML =
-          '<b style="color:' + actSetInfo.col + '">✦ ' + actSetInfo.name.toUpperCase() + ' SET</b>' +
-          '<span>(2) ' + actSetInfo.bonus2 + ' · (4) ' + actSetInfo.bonus4 + '</span>';
-        rWrap.appendChild(asStrip);
-      }
-
-      var rGrid = document.createElement("div");
-      rGrid.className = "dd-realms-grid";
-      var curBiomeId = activeBiome().id;
-      for (var bi = 0; bi < D.BIOMES.length; bi++) {
-        (function (idx, bm) {
-          if ((bm.act || 1) !== realmAct) return;
-          var startD = idx * 5 + 1;
-          var unlocked = dd.maxDepth >= startD || (dd.ascension > 0) || idx <= 1;
-          var bt = D.BOSS_TRAITS[bm.boss.trait] || D.BOSS_TRAITS.armored;
-          var isCur = bm.id === curBiomeId;
-          var btn = document.createElement("button");
-          btn.className = "dd-realm-banner" + (isCur ? " active" : "") + (unlocked ? "" : " locked");
-          btn.style.backgroundImage = "url('" + bm.bg + "'), linear-gradient(120deg, " + bm.palette.sky + ", " + bm.palette.mid + ")";
-          btn.innerHTML =
-            '<div><div class="dd-rb-name">' + bm.name + '</div>' +
-            '<div class="dd-rb-boss" style="color:' + bt.col + '">' + bm.boss.name + ' · ' + bt.label + '</div></div>' +
-            '<span class="dd-rb-depth">' + (isCur ? "HERE" : (unlocked ? ("D" + startD + "–" + (startD + 4)) : "🔒")) + '</span>';
-          btn.addEventListener("click", function (e) {
-            e.stopPropagation();
-            if (!unlocked || isCur) return;
-            dd.depth = startD;
-            dd.stage = 1;
-            dd.farmingGate = false;
-            spawnWave(host.getSize().w);
-            toggleDrawer(false);
-            persist(); updateHud();
-          });
-          rGrid.appendChild(btn);
-        })(bi, D.BIOMES[bi]);
-      }
-      rWrap.appendChild(rGrid);
-      body.appendChild(rWrap);
     }
+  }
+
+  var TUT_STEPS = [
+    {
+      title: "1 / 4 · LET IT COOK (IDLE LOOP)",
+      body: "Your Hero and 2 Companions battle automatically. Tap <b>STANCE</b> on the bottom bar anytime to shift between <b>Fury</b> (fast farm), <b>Bastion</b> (boss survival), or <b>Arcane</b> (fast skills &amp; ults).",
+      focus: "bottom"
+    },
+    {
+      title: "2 / 4 · BOSS GATEKEEPERS & SCOUT",
+      body: "Every 5th floor has a Gatekeeper Boss with a special trait (and 2 traits at Ascension T3+). If you wipe, you safely auto-farm loot — tap <b>SCOUT → ⚡ AUTO-COUNTER</b> to swap the right Companions &amp; Talents in one tap.",
+      focus: "scout"
+    },
+    {
+      title: "3 / 4 · HERO GEAR, TEMPER & TALENTS",
+      body: "Open <b>HERO</b> to upgrade: <b>Auto-Equip</b> equips stronger drops automatically while keeping your Slot Temper! Spend <b>Shards</b> to Temper slots (<b>★ Masterwork</b> every 4th level), and spend <b>Gold</b> to rank up your slotted <b>Talents</b> &amp; <b>Uber Talent</b>.",
+      focus: "camp"
+    },
+    {
+      title: "4 / 4 · WEATHER, AUDIO & WORLD",
+      body: "Real-world weather buffs matching attacks &amp; drops. Tap <b>🔊</b> up top for Volume &amp; Combat Music, <b>WORLD</b> for Realms, Daily Bounties, Mounts &amp; Bestiary, and <b>?</b> anytime to replay this guide.",
+      focus: "top"
+    }
+  ];
+
+  function openTutorial(stepIdx) {
+    tutStep = Math.max(0, Math.min(TUT_STEPS.length - 1, stepIdx || 0));
+    if (drawerOpen) toggleDrawer(false);
+    if (scoutOpen) toggleScout(false);
+    renderTutorial();
+  }
+
+  function closeTutorial(markSeen) {
+    tutStep = -1;
+    if (tutEl) tutEl.classList.add("hidden");
+    if (markSeen) {
+      dd.tutorialSeen = 2;
+      persist();
+    }
+  }
+
+  function renderTutorial() {
+    if (!tutEl) return;
+    if (tutStep < 0 || tutStep >= TUT_STEPS.length) {
+      tutEl.classList.add("hidden");
+      return;
+    }
+    var stp = TUT_STEPS[tutStep];
+    var isLast = tutStep === TUT_STEPS.length - 1;
+    tutEl.classList.remove("hidden");
+    tutEl.className = "dd-tut-overlay focus-" + stp.focus;
+    tutEl.innerHTML =
+      '<div class="dd-tut-card">' +
+        '<div class="dd-tut-head"><b>⚔ QUICK GUIDE · ' + stp.title + '</b><button class="dd-dps-rst" data-tu="skip" title="Skip">✕</button></div>' +
+        '<div class="dd-tut-body">' + stp.body + '</div>' +
+        '<div class="dd-tut-foot">' +
+          '<button class="dd-act-btn ghost" data-tu="skip">SKIP</button>' +
+          '<div class="dd-tut-nav">' +
+            (tutStep > 0 ? '<button class="dd-act-btn ghost" data-tu="prev">← BACK</button>' : '') +
+            '<button class="dd-act-btn gold" data-tu="next">' + (isLast ? "GOT IT! ⚔" : "NEXT →") + '</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    var skips = tutEl.querySelectorAll("[data-tu='skip']");
+    for (var sk0 = 0; sk0 < skips.length; sk0++) {
+      skips[sk0].addEventListener("click", function (e) { e.stopPropagation(); sfx("click"); closeTutorial(true); });
+    }
+    var prevB = tutEl.querySelector("[data-tu='prev']");
+    if (prevB) {
+      prevB.addEventListener("click", function (e) { e.stopPropagation(); sfx("click"); tutStep--; renderTutorial(); });
+    }
+    tutEl.querySelector("[data-tu='next']").addEventListener("click", function (e) {
+      e.stopPropagation();
+      sfx("click");
+      if (isLast) closeTutorial(true);
+      else { tutStep++; renderTutorial(); }
+    });
   }
 
   function applyLoaded(d) {
@@ -2820,6 +2917,7 @@
       ensureBounties();
       hero.hp = heroStats().maxHp;
       updateHud();
+      if ((dd.tutorialSeen || 0) < 2) openTutorial(0);
       return;
     }
     if (d.v === 3 && d.gear && d.gear.weapon) {
@@ -2839,6 +2937,8 @@
       dd.heroClass = d.heroClass || "sunblade";
       dd.companions = Array.isArray(d.companions) && d.companions.length ? d.companions.slice(0, 2) : ["dawnpriestess", "ironwright"];
       dd.autoCast = d.autoCast !== false;
+      dd.autoEquip = d.autoEquip !== false;
+      dd.tutorialSeen = Number(d.tutorialSeen || 0);
       dd.stance = d.stance || "fury";
       dd.activeBoon = d.activeBoon || null;
       dd.eliteNext = !!d.eliteNext;
@@ -2916,6 +3016,7 @@
       }
     }
     updateHud();
+    if ((dd.tutorialSeen || 0) < 2) openTutorial(0);
   }
 
   function persist() {
@@ -3024,8 +3125,8 @@
     pip.textContent = "+" + totalPip;
     pip.classList.toggle("hidden", totalPip <= 0);
     if (drawerEl) {
-      var codexBtn = drawerEl.querySelector("[data-tab='codex']");
-      if (codexBtn) codexBtn.textContent = readyBounties > 0 ? ("CODEX (" + readyBounties + ")") : "CODEX";
+      var worldBtn = drawerEl.querySelector("[data-tab='world']");
+      if (worldBtn) worldBtn.textContent = readyBounties > 0 ? ("WORLD (" + readyBounties + ")") : "WORLD";
     }
     renderDpsPanel();
 
@@ -3141,10 +3242,12 @@
           '<button class="dd-menu-btn dd-spd-btn" type="button" title="Toggle Combat Speed (1x / 2x)">1x</button>' +
           '<button class="dd-menu-btn dd-dps-btn" type="button" title="Live DPS &amp; Synergy Breakdown">📊</button>' +
           '<button class="dd-menu-btn dd-sfx-btn" type="button" title="Audio Volume, SFX &amp; Combat Music">🔊</button>' +
+          '<button class="dd-menu-btn dd-help-btn" type="button" title="Quick Guide / Tutorial">?</button>' +
         '</div>' +
       '</div>' +
       '<div class="dd-tooltip hidden"></div>' +
       '<div class="dd-audio-pop hidden"></div>' +
+      '<div class="dd-tut-overlay hidden"></div>' +
       '<div class="dd-dps-panel hidden"></div>' +
       '<div class="dd-scout-wrap hidden"></div>' +
       '<div class="dd-cross-wrap hidden"></div>' +
@@ -3159,10 +3262,10 @@
       '<div class="dd-stone-bar">' +
         '<div class="dd-orb-wrap"><div class="dd-orb-fill hp"></div><div class="dd-orb-gloss"></div><div class="dd-orb-lbl"><span class="dd-orb-hp-txt">160</span><small>LIFE</small></div></div>' +
         '<div class="dd-stone-tray">' +
-          '<button class="dd-slot-btn ready" data-act="camp"><b>⚔ CAMP &amp; GEAR</b><small>ARMORY · TALENTS</small><span class="dd-loot-pip hidden">+0</span></button>' +
+          '<button class="dd-slot-btn ready" data-act="camp"><b>⚔ HERO</b><small>GEAR · TALENTS</small><span class="dd-loot-pip hidden">+0</span></button>' +
           '<button class="dd-slot-btn ready" data-act="stance"><b>⚔ FURY</b><small>+35% DMG · FAST</small></button>' +
           '<button class="dd-slot-btn ready" data-act="scout"><b>🛡 IRONCLAD</b><small>SCOUT COUNTER</small></button>' +
-          '<button class="dd-slot-btn ready" data-act="biomes"><b>❖ REALMS</b><small>LYRA + BORIN</small></button>' +
+          '<button class="dd-slot-btn ready" data-act="biomes"><b>❖ WORLD</b><small>LYRA + BORIN</small></button>' +
         '</div>' +
         '<div class="dd-orb-wrap"><div class="dd-orb-fill ult"></div><div class="dd-orb-gloss"></div><div class="dd-orb-lbl"><span class="dd-orb-ult-txt">0%</span><small>ULT</small></div></div>' +
       '</div>';
@@ -3174,6 +3277,7 @@
     crossEl = hudEl.querySelector(".dd-cross-wrap");
     dpsEl = hudEl.querySelector(".dd-dps-panel");
     audioEl = hudEl.querySelector(".dd-audio-pop");
+    tutEl = hudEl.querySelector(".dd-tut-overlay");
 
     var spdBtn = hudEl.querySelector(".dd-spd-btn");
     if (spdBtn) {
@@ -3210,6 +3314,14 @@
         }
       });
     }
+    var helpBtn = hudEl.querySelector(".dd-help-btn");
+    if (helpBtn) {
+      helpBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        sfx("click");
+        openTutorial(0);
+      });
+    }
 
     var btns = hudEl.querySelectorAll("[data-act]");
     for (var i = 0; i < btns.length; i++) {
@@ -3223,12 +3335,9 @@
     drawerEl.innerHTML =
       '<div class="dd-drawer-head">' +
         '<div class="dd-drawer-tabs">' +
-          '<button class="dd-dtab active" data-tab="armory">ARMORY</button>' +
-          '<button class="dd-dtab" data-tab="talents">TALENTS</button>' +
+          '<button class="dd-dtab active" data-tab="armory">HERO</button>' +
           '<button class="dd-dtab" data-tab="party">PARTY</button>' +
-          '<button class="dd-dtab" data-tab="vault">VAULT</button>' +
-          '<button class="dd-dtab" data-tab="codex">CODEX</button>' +
-          '<button class="dd-dtab" data-tab="chronicle">REALMS</button>' +
+          '<button class="dd-dtab" data-tab="world">WORLD</button>' +
         '</div>' +
         '<button class="dd-close-x dd-drawer-close" aria-label="Close">✕</button>' +
       '</div>' +
@@ -3599,6 +3708,9 @@
     },
     onExit: function () {
       toggleDrawer(false);
+      closeTutorial(false);
+      audioOpen = false;
+      if (audioEl) audioEl.classList.add("hidden");
       if (tipEl) { tipEl.classList.add("hidden"); activeTipId = null; }
       if (hudEl) hudEl.classList.add("hidden");
       persist();
