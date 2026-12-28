@@ -7,7 +7,7 @@
 
   var LOGICAL_W = 960;
   var LOGICAL_H = 540;
-  var APP_VERSION = "0.2.1";
+  var APP_VERSION = "0.2.2";
   var SAVE_KEY = "sunspire_save_v3";
   var WX_KEY = "sunspire_weather_v1";
   var CODE_PREFIX = "SUNSPIRE1:";

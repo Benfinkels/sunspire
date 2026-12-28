@@ -1,5 +1,10 @@
 # Sunspire Changelog
 
+## v0.2.2 (2026-12-28) — Endgame Gold Sinks & Zero-Clutter Auto-Salvage
+- **Gold → Shards Transmute & Direct Gold Tempering:** Added a **Buy Shards** button (`+10✦` to `+100✦` scaling with Ascension) right beside **Forge Set** in `HERO`, and made **Temper / Masterwork** seamlessly spend Gold whenever Shards run low so late-game Gold hoards always convert into real power.
+- **AUTO: JUICED Crossroads Standing Order:** Players with surplus Gold can now set Crossroads to auto-spend Gold on Juiced Gauntlets (3x Shards, Mythic Sets, 3x Uber odds) while AFK, safely falling back to Elite if Gold dips.
+- **Strict Zero-Flood Auto-Salvage (`AUTO-EQUIP: ON`):** Any non-upgrade drop (including lower-power off-set Act drops once their Transmog & Talent copy are unlocked) now auto-salvages straight into Shards instead of piling up in the 6-slot satchel; existing bag clutter auto-sweeps on load or when toggling Auto-Equip ON.
+
 ## v0.2.1 (2026-12-27) — Streamlined 3-Tab Camp, Auto-Equip & Interactive Quick Guide
 - **3-Tab Camp Declutter (`HERO` | `PARTY` | `WORLD`):** Collapsed 6 top-level Camp tabs into 3 clean spaces. Talent swapping, Gold Rank-Up infusion, Slot Tempering/Masterworking, and the 8 Chase Uber Talents now live directly inside `HERO`, while `WORLD` groups `REALMS`, `BOUNTIES`, `VAULT`, and `BESTIARY` under one compact sub-bar.
 - **Smart Auto-Equip Toggle (Default ON):** Automatically equips higher-power drops (while preserving Slot Temper and never breaking active 2pc/4pc Set bonuses) and salvages pure downgrades into Shards; toggle `AUTO-EQUIP: OFF` in `HERO` anytime for manual bag sorting.

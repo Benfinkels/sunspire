@@ -346,7 +346,8 @@
   var CROSSROADS_ORDERS = [
     { id: "boon", label: "AUTO: BOON", desc: "Always pick the safe Sunwell Boon when AFK." },
     { id: "elite_safe", label: "AUTO: ELITE (SAFE)", desc: "Pick Elite Gauntlet unless you wiped this Biome." },
-    { id: "elite", label: "AUTO: ELITE", desc: "Always push Elite Gauntlet for 2x Boss Shards & Set drops." }
+    { id: "elite", label: "AUTO: ELITE", desc: "Always push Elite Gauntlet for 2x Boss Shards & Set drops." },
+    { id: "juiced", label: "AUTO: JUICED", desc: "Auto-spend Gold on Juiced Gauntlet (3x Shards & Uber odds) when affordable." }
   ];
 
   window.SUNSPIRE_DATA = {

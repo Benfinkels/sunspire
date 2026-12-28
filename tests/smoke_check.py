@@ -83,6 +83,7 @@ check("function applyHeroWeaponProcs(" in dd_js, "desk_dungeon.js missing shared
 check("function bossTraitsForBiome(" in dd_js, "desk_dungeon.js missing double-trait boss support")
 check("function ensureTalents()" in dd_js, "desk_dungeon.js missing Talent Codex support")
 check("function openTutorial(" in dd_js, "desk_dungeon.js missing interactive Quick Guide tutorial")
+check("function shardGoldUnit(" in dd_js and "function sweepSatchelAuto(" in dd_js, "desk_dungeon.js missing Gold->Shard sink or auto-salvage sweep")
 check("dd.autoEquip" in dd_js, "desk_dungeon.js missing Auto-Equip toggle")
 check('data-tab="armory">HERO<' in dd_js and 'data-tab="party">PARTY<' in dd_js and 'data-tab="world">WORLD<' in dd_js, "desk_dungeon.js should expose streamlined 3-tab drawer (HERO / PARTY / WORLD)")
 check("dd-tut-overlay" in (ROOT / "sunspire_core.css").read_text(encoding="utf-8"), "sunspire_core.css missing tutorial overlay styles")

@@ -778,6 +778,25 @@
     return dd.activeBoon === "forge_discount" ? Math.round(base * 0.5) : base;
   }
 
+  function shardGoldUnit() {
+    var base = Math.round((75 + dd.depth * 22) * ascGoldMult());
+    return dd.activeBoon === "forge_discount" ? Math.round(base * 0.5) : base;
+  }
+
+  function shardBuyBatch() {
+    return Math.max(10, Math.min(100, 10 + (dd.ascension || 0) * 5));
+  }
+
+  function sweepSatchelAuto() {
+    if (!dd.satchel || !dd.satchel.length) return 0;
+    var items = dd.satchel.splice(0, dd.satchel.length);
+    var shardsBefore = dd.shards;
+    for (var i = 0; i < items.length; i++) addSatchelItem(items[i], false);
+    unseenLoot = 0;
+    if (selGear.kind === "sat") selGear = { kind: "eq", key: "weapon" };
+    return dd.shards - shardsBefore;
+  }
+
   function addSatchelItem(item, skipAuto) {
     if (item && item.trait) grantTalentCopy(item.slot, item.trait, false);
     if (!skipAuto && dd.autoEquip !== false && item && dd.gear && dd.gear[item.slot]) {
@@ -793,11 +812,9 @@
         pushPop(hero.x, hero.y - 122, "▲ AUTO-EQUIP: " + item.name.toUpperCase(), (D.RARITIES[item.rarity || 1] || D.RARITIES[1]).col, 1.8, false);
         return;
       }
-      // Keep Act Set sidegrades in satchel if they help finish a set; salvage pure downgrades!
-      if (!item.setId || item.setId === cur.setId) {
-        dd.shards += Math.max(2, (item.rarity || 1) + 2);
-        return;
-      }
+      // Auto-Equip ON: transmog & talent copy are already unlocked above, so salvage all non-upgrades immediately!
+      dd.shards += Math.max(2, (item.rarity || 1) + 2);
+      return;
     }
     if (dd.satchel.length >= 6) {
       var lowIdx = 0;
@@ -1957,6 +1974,7 @@
 
   function resolveCrossroadsAutoChoice() {
     var ord = dd.crossroadsOrder || "boon";
+    if (ord === "juiced") return dd.gold >= juiceCost() ? "juiced" : "elite";
     if (ord === "elite") return "elite";
     if (ord === "elite_safe") return dd.wipedThisBiome ? "boon" : "elite";
     return "boon";
@@ -1999,7 +2017,8 @@
     var orders = D.CROSSROADS_ORDERS || [{ id: "boon", label: "AUTO: BOON" }];
     var curOrd = orders[0];
     for (var oi = 0; oi < orders.length; oi++) if (orders[oi].id === dd.crossroadsOrder) curOrd = orders[oi];
-    var autoTarget = resolveCrossroadsAutoChoice() === "elite" ? "ELITE" : "BOON";
+    var autoCh0 = resolveCrossroadsAutoChoice();
+    var autoTarget = autoCh0 === "juiced" ? "JUICED" : (autoCh0 === "elite" ? "ELITE" : "BOON");
     crossEl.classList.remove("hidden");
     crossEl.innerHTML =
       '<div class="dd-cross-head">' +
@@ -2065,8 +2084,12 @@
       hintBar.querySelector("button").addEventListener("click", function (e) {
         e.stopPropagation();
         dd.autoEquip = (dd.autoEquip === false);
+        if (dd.autoEquip && dd.satchel.length) {
+          var swept = sweepSatchelAuto();
+          if (swept > 0) pushPop(480, 165, "✦ AUTO-SALVAGED BAG: +" + swept + " SHARDS", "#fde047", 1.8, true);
+        }
         sfx("click");
-        persist(); renderDrawer();
+        persist(); renderDrawer(); updateHud();
       });
       body.appendChild(hintBar);
 
@@ -2185,15 +2208,21 @@
         rcol.appendChild(satRow);
       }
 
-      // Slim Gold Forge Bar
+      // Slim Gold Action Row: Forge Act Set Piece + Transmute Gold into Shards
       var curBm = activeBiome();
       var curActSet = getActSet((curBm && curBm.act) || 1);
       var fCost = forgeSetCost();
       var canForge = dd.gold >= fCost;
+      var sBatch = shardBuyBatch();
+      var sCost = sBatch * shardGoldUnit();
+      var canBuyShards = dd.gold >= sCost;
+      var goldRow = document.createElement("div");
+      goldRow.className = "dd-gold-row";
+
       var forgeBtn = document.createElement("button");
       forgeBtn.className = "dd-forge-bar" + (canForge ? "" : " muted");
       forgeBtn.innerHTML =
-        '<span>⚒ FORGE <b style="color:' + (curActSet ? curActSet.col : "#fde047") + '">' + (curActSet ? curActSet.name.toUpperCase() : "SET PIECE") + '</b></span>' +
+        '<span>⚒ FORGE <b style="color:' + (curActSet ? curActSet.col : "#fde047") + '">' + (curActSet ? curActSet.short : "SET") + '</b></span>' +
         '<span class="dd-forge-cost">' + fmtNum(fCost) + 'G</span>';
       forgeBtn.addEventListener("click", function (e) {
         e.stopPropagation();
@@ -2215,7 +2244,25 @@
         sfx("loot", rIdx);
         persist(); renderDrawer(); updateHud();
       });
-      rcol.appendChild(forgeBtn);
+      goldRow.appendChild(forgeBtn);
+
+      var shardBtn = document.createElement("button");
+      shardBtn.className = "dd-forge-bar" + (canBuyShards ? "" : " muted");
+      shardBtn.title = "Convert excess Gold directly into Tempering Shards";
+      shardBtn.innerHTML =
+        '<span>✦ BUY <b>+' + sBatch + ' SHARDS</b></span>' +
+        '<span class="dd-forge-cost">' + fmtNum(sCost) + 'G</span>';
+      shardBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (dd.gold < sCost) return;
+        dd.gold -= sCost;
+        dd.shards += sBatch;
+        sfx("click");
+        pushPop(480, 165, "✦ +" + sBatch + " SHARDS", "#fde047", 1.4, false);
+        persist(); renderDrawer(); updateHud();
+      });
+      goldRow.appendChild(shardBtn);
+      rcol.appendChild(goldRow);
 
       var insp = document.createElement("div");
       insp.className = "dd-inspector";
@@ -2349,20 +2396,25 @@
             insp.appendChild(acts);
           } else {
             var tCost = 4 + cSlotTemp * 3;
+            var gTempCost = Math.round(tCost * shardGoldUnit() * 1.25);
             var nextIsMw = ((cSlotTemp + 1) % 4 === 0);
-            var canT = dd.shards >= tCost;
+            var payWithShards = dd.shards >= tCost;
+            var payWithGold = !payWithShards && dd.gold >= gTempCost;
+            var canT = payWithShards || payWithGold;
+            var costLbl = payWithShards ? (tCost + '✦') : (fmtNum(gTempCost) + 'G');
             var activeRec = dd.talents[activeTrId];
             var infCost = talentInfuseCost(curRank);
             var canInf = activeRec && curRank < 5 && dd.gold >= infCost;
             acts.innerHTML =
-              '<button class="dd-act-btn' + (canT ? (nextIsMw ? " gold" : "") : " muted") + '" data-do="tmp">' + (nextIsMw ? "★ MASTERWORK +25%" : "TEMPER +14%") + ' · ' + tCost + '✦</button>' +
+              '<button class="dd-act-btn' + (canT ? ((nextIsMw || payWithGold) ? " gold" : "") : " muted") + '" data-do="tmp">' + (nextIsMw ? "★ MASTERWORK +25%" : "TEMPER +14%") + ' · ' + costLbl + '</button>' +
               (curRank < 5
                 ? '<button class="dd-act-btn gold' + (canInf ? "" : " muted") + '" data-do="inf">RANK UP R' + (curRank + 1) + ' · ' + fmtNum(infCost) + 'G</button>'
                 : '<span class="dd-bounty-done" style="align-self:center;font-size:10px">★ TALENT MAX R5</span>');
             acts.querySelector("[data-do='tmp']").addEventListener("click", function (e) {
               e.stopPropagation();
-              if (dd.shards < tCost) return;
-              dd.shards -= tCost;
+              if (dd.shards >= tCost) dd.shards -= tCost;
+              else if (dd.gold >= gTempCost) dd.gold -= gTempCost;
+              else return;
               dd.slotTemper[curIt.slot] = cSlotTemp + 1;
               curIt.temper = dd.slotTemper[curIt.slot];
               hero.hp = heroStats().maxHp;
@@ -2983,6 +3035,9 @@
       for (var gs = 0; gs < D.GEAR_SLOTS.length; gs++) {
         var gIt = dd.gear[D.GEAR_SLOTS[gs]];
         if (gIt && gIt.setId) unlockTransmog(gIt.setId);
+      }
+      if (dd.autoEquip !== false && dd.satchel.length > 0) {
+        sweepSatchelAuto();
       }
 
       // Offline Expedition Chest (up to 12h away, Ascension-scaled!)
@@ -3816,7 +3871,7 @@
           var cf = crossEl.querySelector(".dd-cross-fill");
           var cc = crossEl.querySelector(".dd-cross-cd");
           if (cf) cf.style.width = Math.max(0, (crossroads.ttl / crossroads.maxT) * 100).toFixed(1) + "%";
-          if (cc) cc.textContent = "AUTO-" + (autoCh === "elite" ? "ELITE" : "BOON") + " IN " + Math.max(0, Math.ceil(crossroads.ttl)) + "S";
+          if (cc) cc.textContent = "AUTO-" + (autoCh === "juiced" ? "JUICED" : (autoCh === "elite" ? "ELITE" : "BOON")) + " IN " + Math.max(0, Math.ceil(crossroads.ttl)) + "S";
         }
         if (crossroads.ttl <= 0) pickCrossroads(autoCh);
       }
