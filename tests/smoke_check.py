@@ -85,6 +85,7 @@ check("function ensureTalents()" in dd_js, "desk_dungeon.js missing Talent Codex
 check("function openTutorial(" in dd_js, "desk_dungeon.js missing interactive Quick Guide tutorial")
 check("function shardGoldUnit(" in dd_js and "function sweepSatchelAuto(" in dd_js, "desk_dungeon.js missing Gold->Shard sink or auto-salvage sweep")
 check('kind: "mirror_flash"' in dd_js and 'kind: "ice_shatter"' in dd_js and 'kind: "heal_pillar"' in dd_js, "desk_dungeon.js missing upgraded combat VFX kinds")
+check("function drawSpectralWeapon(" in dd_js and 'kind: "sword_arc"' in dd_js, "desk_dungeon.js missing animated Hero spectral weapon swings")
 check("dd.autoEquip" in dd_js, "desk_dungeon.js missing Auto-Equip toggle")
 check('data-tab="armory">HERO<' in dd_js and 'data-tab="party">PARTY<' in dd_js and 'data-tab="world">WORLD<' in dd_js, "desk_dungeon.js should expose streamlined 3-tab drawer (HERO / PARTY / WORLD)")
 check("dd-tut-overlay" in (ROOT / "sunspire_core.css").read_text(encoding="utf-8"), "sunspire_core.css missing tutorial overlay styles")

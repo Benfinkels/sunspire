@@ -282,7 +282,7 @@
 
   var hero = {
     x: 288, y: 446, hp: 160, maxHp: 160, barrier: 0, atkCd: 0,
-    swingT: 0, swingDur: 0.28, hurtT: 0, mirrorFlashT: 0,
+    swingT: 0, swingDur: 0.36, swingDir: 1, hurtT: 0, mirrorFlashT: 0,
     dashX: 0, dashY: 0, combo: 0, ult: 0, hitCount: 0, hitsTaken: 0,
     finisherCount: 0, astralCharges: 0
   };
@@ -362,6 +362,96 @@
     ctx.beginPath();
     ctx.arc(cx, cy, r * 0.96, aStart + 0.14, aEnd - 0.10, false);
     ctx.arc(cx - r * 0.13, cy, r * 0.90, aEnd - 0.10, aStart + 0.14, true);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawSpectralWeapon(ctx, rx, ry, sc, cls, wCol, swingP, dir, isFinisher) {
+    // Forged spectral blade / bow / staff that physically animates through each swing!
+    ctx.save();
+    if (cls.id === "grovewarden") {
+      // Radiant Elven Recurve Bow + Drawn Energy Arrow that snaps on release!
+      var bx = rx + 24 * sc;
+      var by = ry - 54 * sc;
+      var pull = swingP < 0.28 ? (swingP / 0.28) : Math.max(0, 1 - (swingP - 0.28) / 0.22);
+      var fadeB = Math.max(0, 1 - Math.max(0, swingP - 0.35) / 0.65);
+      ctx.globalAlpha = 0.25 + fadeB * 0.75;
+      // Glowing recurve bow limbs
+      ctx.strokeStyle = wCol; ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.arc(bx - 10 * sc, by, 30 * sc, -0.92, 0.92); ctx.stroke();
+      ctx.strokeStyle = "#fffbeb"; ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.arc(bx - 10 * sc, by, 28 * sc, -0.82, 0.82); ctx.stroke();
+      // Taut bowstring pulling back during draw, vibrating on release
+      var strX = bx + (6 - pull * 16) * sc;
+      ctx.strokeStyle = "rgba(255, 251, 235, 0.85)"; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(bx + 8 * sc, by - 24 * sc);
+      ctx.lineTo(strX, by);
+      ctx.lineTo(bx + 8 * sc, by + 24 * sc);
+      ctx.stroke();
+      // Knocked glowing arrow during draw, muzzle shock-ring right after release!
+      if (swingP < 0.34) {
+        ctx.strokeStyle = wCol; ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.moveTo(strX, by); ctx.lineTo(bx + 26 * sc, by); ctx.stroke();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath(); ctx.moveTo(bx + 32 * sc, by); ctx.lineTo(bx + 22 * sc, by - 4); ctx.lineTo(bx + 22 * sc, by + 4); ctx.closePath(); ctx.fill();
+      } else if (swingP < 0.78) {
+        var rP = (swingP - 0.34) / 0.44;
+        ctx.strokeStyle = wCol; ctx.globalAlpha = (1 - rP) * 0.85; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.ellipse(bx + 18 * sc, by, 6 + rP * 10, 14 + rP * 22, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+      return;
+    }
+
+    // Melee Greatsword / Runeblade / Staff-Spear sweeping across a full 155° arc!
+    var pivotX = rx + 14 * sc;
+    var pivotY = ry - 52 * sc;
+    var ease = swingP < 0.22
+      ? (swingP / 0.22) * 0.08
+      : (0.08 + 0.92 * (1 - Math.pow(1 - (swingP - 0.22) / 0.78, 3)));
+    var aStart = dir >= 0 ? -2.25 : 1.35;
+    var aEnd = dir >= 0 ? 1.15 : -2.10;
+    var ang = aStart + (aEnd - aStart) * ease;
+    var bladeLen = (isFinisher ? 86 : 68) * sc;
+    var fadeS = swingP < 0.75 ? 1.0 : Math.max(0, 1 - (swingP - 0.75) / 0.25);
+
+    // Sweeping wide luminous motion-smear crescent behind the blade!
+    if (swingP >= 0.16) {
+      var trailSpan = Math.min(1.65, (swingP - 0.16) * 3.4) * (isFinisher ? 1.25 : 1.0);
+      var sA = dir >= 0 ? Math.max(aStart, ang - trailSpan) : ang;
+      var eA = dir >= 0 ? ang : Math.min(aStart, ang + trailSpan);
+      drawCrescentBlade(ctx, pivotX + 8 * sc, pivotY, bladeLen * 0.96, sA, eA, wCol, fadeS * 0.82);
+      if (isFinisher) {
+        drawCrescentBlade(ctx, pivotX + 14 * sc, pivotY, bladeLen * 1.12, sA - 0.12, eA + 0.12, "#fde047", fadeS * 0.45);
+      }
+    }
+
+    // Physical glowing forged blade rotating around Hero's hand!
+    ctx.translate(pivotX, pivotY);
+    ctx.rotate(ang);
+    ctx.globalAlpha = fadeS * 0.96;
+    // Pommel & gilded crossguard
+    ctx.fillStyle = "#d4af37";
+    ctx.fillRect(-10 * sc, -2.5 * sc, 12 * sc, 5 * sc);
+    ctx.fillRect(2 * sc, -10 * sc, 4 * sc, 20 * sc);
+    // Tapered broadsword / runeblade silhouette
+    ctx.fillStyle = wCol;
+    ctx.beginPath();
+    ctx.moveTo(6 * sc, -4.5 * sc);
+    ctx.lineTo(bladeLen * 0.84, -3.2 * sc);
+    ctx.lineTo(bladeLen, 0);
+    ctx.lineTo(bladeLen * 0.84, 3.2 * sc);
+    ctx.lineTo(6 * sc, 4.5 * sc);
+    ctx.closePath();
+    ctx.fill();
+    // White-hot fuller / razor edge gleam
+    ctx.fillStyle = "#fffbeb";
+    ctx.beginPath();
+    ctx.moveTo(8 * sc, -1.6 * sc);
+    ctx.lineTo(bladeLen * 0.94, 0);
+    ctx.lineTo(8 * sc, 1.6 * sc);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -1633,16 +1723,26 @@
     if (!enemies.length) return;
     var tgt = enemies[0];
     var ty = tgt.y || floorY;
-    if (cls.id !== "grovewarden") {
+    var wTrCol = getTrait("weapon", activeSlotTrait("weapon")).col || cls.trim;
+    if (cls.id === "grovewarden") {
+      hero.dashX = -18;
+      hero.dashY = -14;
+      spawnDust(hero.x, hero.y + 2, "rgba(52, 211, 153, 0.45)", 5, 1);
+    } else if (cls.id === "dawnweaver") {
       hero.dashX = 32;
-      hero.dashY = (ty - hero.y) * 0.14;
+      hero.dashY = -14;
+      spawnDust(hero.x, hero.y + 2, "rgba(52, 211, 153, 0.42)", 4, -1);
     } else {
-      hero.dashX = -8;
-      hero.dashY = 0;
+      // Dramatic full-stride melee lunge right into sword range of the enemy!
+      hero.dashX = Math.max(115, Math.min(230, tgt.x - hero.x - 86));
+      hero.dashY = (ty - hero.y) * 0.55;
+      spawnDust(hero.x + 8, hero.y + 2, "rgba(253, 224, 71, 0.48)", 6, -1);
     }
     hero.finisherCount++;
     if (cls.id === "sunblade") {
-      fx.push({ kind: "wave", x: hero.x + hero.dashX + 26, y: hero.y + hero.dashY - 40, col: "#d4af37", ttl: 0.38 });
+      fx.push({ kind: "wave", x: hero.x + hero.dashX + 26, y: hero.y + hero.dashY - 40, col: "#d4af37", ttl: 0.42 });
+      fx.push({ kind: "sword_arc", x: tgt.x - 10, y: ty - tgt.sz, col: wTrCol, dir: 0, sz: 62, ttl: 0.36 });
+      fx.push({ kind: "shock_ring", x: tgt.x, y: ty + 2, col: "#fde047", rMax: 90, ttl: 0.38 });
       pushPop(hero.x + hero.dashX + 12, hero.y + hero.dashY - 112, cls.finisher + "!", "#f5d07a", 1.1, false);
       for (var i = 0; i < enemies.length; i++) {
         enemies[i].shredT = Math.max(enemies[i].shredT || 0, 6.0);
@@ -1663,20 +1763,21 @@
       var fBoost = (activeWeatherId() === "frost") ? (1 + 0.25 * weatherPowerMult()) : 1.0;
       for (var k = 0; k < 3; k++) {
         var tk = enemies[k % enemies.length];
-        var kv = aimProjVel(hero.x + 22, hero.y - 46, tk.x, (tk.y || floorY) - 42, 740 + k * 35);
+        var kv = aimProjVel(hero.x + 22, hero.y - 52, tk.x, (tk.y || floorY) - 42, 760 + k * 35);
         spawnProj({
-          kind: "arrow", fromEnemy: false, x: hero.x + 22 - k * 10, y: hero.y - 46 + (k - 1) * 7,
-          vx: kv.vx, vy: kv.vy, dmg: st.atk * 0.74, col: "#34d399", crit: k === 0,
+          kind: "arrow", fromEnemy: false, big: true, x: hero.x + 22 - k * 10, y: hero.y - 52 + (k - 1) * 9,
+          vx: kv.vx, vy: kv.vy, dmg: st.atk * 0.74, col: wTrCol || "#34d399", crit: k === 0,
           chill: 5.0 * statusMult() * fBoost, pierce: true, ttl: 1.4
         });
       }
     } else {
+      fx.push({ kind: "sword_arc", x: tgt.x - 10, y: ty - tgt.sz, col: "#c084fc", dir: 0, sz: 58, ttl: 0.36 });
       pushPop(hero.x + hero.dashX + 12, hero.y - 112, cls.finisher + "!", "#f59e0b", 1.1, false);
       for (var s = 0; s < 2; s++) {
         var ts = enemies[s % enemies.length];
-        var sv = aimProjVel(hero.x + 20, hero.y - 48, ts.x, (ts.y || floorY) - 42, 580);
+        var sv = aimProjVel(hero.x + hero.dashX + 18, hero.y - 48, ts.x, (ts.y || floorY) - 42, 580);
         spawnProj({
-          kind: "soul", fromEnemy: false, x: hero.x + 20, y: hero.y - 48 + s * 14,
+          kind: "soul", fromEnemy: false, x: hero.x + hero.dashX + 18, y: hero.y - 48 + s * 14,
           vx: sv.vx, vy: sv.vy + (s === 0 ? -45 : 45), ty: (ts.y || floorY) - 40,
           dmg: st.atk * 0.94, col: "#c084fc", crit: true,
           curse: 6.0, leech: 0.16 * st.healMult, pierce: true, ttl: 1.6
@@ -1702,10 +1803,13 @@
     hero.ult = 0;
     sfx("nova");
     trackBounty("ults", 1);
-    hero.dashX = cls.id === "grovewarden" ? -10 : 38;
-    hero.dashY = cls.id === "grovewarden" ? 0 : ((tgt.y || floorY) - hero.y) * 0.16;
-    hero.swingDur = 0.42;
-    hero.swingT = 0.42;
+    hero.dashX = cls.id === "grovewarden" ? -22 : (cls.id === "dawnweaver" ? 42 : Math.max(130, Math.min(245, tgt.x - hero.x - 82)));
+    hero.dashY = (cls.id === "grovewarden" || cls.id === "dawnweaver") ? -18 : ((tgt.y || floorY) - hero.y) * 0.62;
+    hero.swingDur = 0.50;
+    hero.swingT = 0.50;
+    hero.swingDir = 0;
+    spawnDust(hero.x, hero.y + 2, "rgba(253, 224, 71, 0.55)", 7, -1);
+    fx.push({ kind: "shock_ring", x: hero.x + hero.dashX, y: hero.y + 2, col: cls.trim, rMax: 95, ttl: 0.44 });
     addShake(4.2, 0.20);
     pushPop(cw * 0.48, floorY - 145, "✦ " + cls.ult + "!", cls.trim, 1.8, true);
 
@@ -1715,6 +1819,7 @@
       for (var i = 0; i < enemies.length; i++) {
         enemies[i].stunT = Math.max(enemies[i].stunT, 2.0);
         enemies[i].shredT = Math.max(enemies[i].shredT, 7.0);
+        fx.push({ kind: "sword_arc", x: enemies[i].x, y: (enemies[i].y || floorY) - enemies[i].sz, col: "#fde047", dir: 0, sz: 68, ttl: 0.42 });
         damageEnemy(enemies[i], st.atk * 3.1, true, "#fde047", floorY, { pierce: true, breaksArmor: true, noUlt: true });
       }
     } else if (cls.id === "dawnweaver") {
@@ -1726,9 +1831,9 @@
     } else if (cls.id === "grovewarden") {
       for (var k = 0; k < 6; k++) {
         var tk = enemies[k % enemies.length];
-        var kv = aimProjVel(hero.x + 16, hero.y - 50, tk.x, (tk.y || floorY) - 42, 780);
+        var kv = aimProjVel(hero.x + 16, hero.y - 58, tk.x, (tk.y || floorY) - 42, 800);
         spawnProj({
-          kind: "arrow", fromEnemy: false, x: hero.x + 14 - k * 14, y: hero.y - 50 + (k % 3) * 10,
+          kind: "arrow", fromEnemy: false, big: true, x: hero.x + 14 - k * 14, y: hero.y - 58 + (k % 3) * 11,
           vx: kv.vx, vy: kv.vy, dmg: st.atk * 0.96, col: "#fde047", crit: true,
           chill: 6.0 * statusMult(), pierce: true, noUlt: true, ttl: 1.5
         });
@@ -3606,16 +3711,20 @@
     var sprH = 108 * sc;
     if (spr) {
       var sprW = sprH * (spr.naturalWidth / Math.max(1, spr.naturalHeight));
-      // Subtle translucent lunge afterimage on finishers / ultimates / phase-dodge
+      // Dynamic multi-ghost motion trail on melee dash-strikes, finishers & phase-dodge!
       if (dashing) {
-        ctx.save();
-        ctx.globalAlpha = 0.22;
-        ctx.drawImage(spr, Math.round(x - sprW * 0.5), Math.round(y + 2 - sprH), sprW, sprH);
-        ctx.restore();
+        var gCnt = Math.abs(hero.dashX || 0) > 75 ? 3 : 1;
+        for (var gi0 = 1; gi0 <= gCnt; gi0++) {
+          var gf = gi0 / (gCnt + 1);
+          ctx.save();
+          ctx.globalAlpha = 0.24 * (1 - gf * 0.65);
+          ctx.drawImage(spr, Math.round(x + (hero.dashX || 0) * (1 - gf) - sprW * 0.5), Math.round(y + (hero.dashY || 0) * (1 - gf) + 2 - sprH), sprW, sprH);
+          ctx.restore();
+        }
       }
       var tilt = Math.sin(t * 0.0018) * 0.010;
       if (hero.swingT > 0) {
-        tilt = swingP < 0.25 ? -0.10 * (swingP / 0.25) : (0.14 * (1 - swingP));
+        tilt = swingP < 0.22 ? -0.14 * (swingP / 0.22) : (0.20 * (1 - swingP));
       } else if (hero.hurtT > 0) {
         tilt = -0.08;
       }
@@ -3639,37 +3748,17 @@
       ctx.fillRect(rx - 14, ry - 82, 28, 20);
     }
 
-    // Tapered Crescent Energy Slash (Melee) OR Glowing Elven Bow Arc (Grovewarden)!
+    // Forged Animated Spectral Weapon (Swinging Greatsword / Runeblade / Glowing Elven Bow)!
     var wTrId = activeSlotTrait("weapon");
-    if (hero.swingT > 0 && swingP >= 0.14) {
-      var fade = Math.max(0, 1 - (swingP - 0.14) / 0.86);
+    if (hero.swingT > 0) {
       var slashCol = hero.astralCharges > 0 ? "#38bdf8" : (wTrId ? getTrait("weapon", wTrId).col : cls.trim);
-      if (cls.id === "grovewarden") {
-        // Radiant Bowstring Energy Arc + Release Flash for Ranged Hero!
-        ctx.save();
-        ctx.globalAlpha = fade * 0.90;
-        var bx0 = rx + 26 * sc, by0 = ry - 52 * sc;
-        ctx.strokeStyle = slashCol; ctx.lineWidth = 2.6;
-        ctx.beginPath(); ctx.arc(bx0 - 8 * sc, by0, 26 * sc, -0.82, 0.82); ctx.stroke();
-        ctx.strokeStyle = "#fffbeb"; ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.moveTo(bx0 + 10 * sc, by0 - 19 * sc);
-        ctx.quadraticCurveTo(bx0 + (8 - swingP * 14) * sc, by0, bx0 + 10 * sc, by0 + 19 * sc);
-        ctx.stroke();
-        if (wTrId === "storm_arc") {
-          drawJaggedBolt(ctx, bx0 + 10 * sc, by0 - 16 * sc, bx0 + 30 * sc, by0 + 8 * sc, "#34d399", 1.8);
-        }
-        ctx.restore();
-      } else {
-        var aStart = -1.25 + swingP * 0.50;
-        var aEnd = -0.15 + swingP * 1.30;
-        var slashR = (wTrId === "cleave" || wTrId === "executioner") ? 56 * sc : 48 * sc;
-        drawCrescentBlade(ctx, rx + 28 * sc, ry - 50 * sc, slashR, aStart, aEnd, slashCol, fade * 0.85);
-        if (wTrId === "cleave") {
-          drawCrescentBlade(ctx, rx + 36 * sc, ry - 50 * sc, 64 * sc, aStart - 0.12, aEnd + 0.12, "#fde047", fade * 0.45);
-        } else if (wTrId === "storm_arc") {
-          drawJaggedBolt(ctx, rx + 22 * sc, ry - 60 * sc, rx + 66 * sc, ry - 42 * sc, "#34d399", 2.2);
-        }
+      var isFinSw = (hero.swingDir === 0) || (hero.combo === 0);
+      drawSpectralWeapon(ctx, rx, ry, sc, cls, slashCol, swingP, hero.swingDir || 1, isFinSw);
+      if (wTrId === "cleave" && cls.id !== "grovewarden" && swingP >= 0.20) {
+        var cFade = Math.max(0, 1 - (swingP - 0.20) / 0.80);
+        drawCrescentBlade(ctx, rx + 36 * sc, ry - 52 * sc, 72 * sc, -1.25 + swingP * 0.5, -0.1 + swingP * 1.35, "#fde047", cFade * 0.52);
+      } else if (wTrId === "storm_arc" && swingP >= 0.18 && swingP < 0.72) {
+        drawJaggedBolt(ctx, rx + 22 * sc, ry - 60 * sc, rx + 72 * sc, ry - 42 * sc, "#34d399", 2.4);
       }
     }
 
@@ -4060,11 +4149,12 @@
       if (sunfireCd > 0) sunfireCd = Math.max(0, sunfireCd - simDt);
       if (orbitalCd > 0) orbitalCd = Math.max(0, orbitalCd - simDt);
 
-      if (hero.swingT > 0) hero.swingT = Math.max(0, hero.swingT - simDt);
+      var animDt = Math.min(simDt, dt * 1.30);
+      if (hero.swingT > 0) hero.swingT = Math.max(0, hero.swingT - animDt);
       if (hero.hurtT > 0) hero.hurtT = Math.max(0, hero.hurtT - simDt);
       if (hero.mirrorFlashT > 0) hero.mirrorFlashT = Math.max(0, hero.mirrorFlashT - dt);
-      // Smooth elastic spring-back from Darkest-Dungeon dash strike
-      var dashDecay = Math.max(0, 1 - simDt * 9.5);
+      // Smooth elastic spring-back from dash-strikes (readable even at 2x speed!)
+      var dashDecay = Math.max(0, 1 - animDt * 6.4);
       hero.dashX *= dashDecay;
       hero.dashY *= dashDecay;
       if (Math.abs(hero.dashX) < 0.5) hero.dashX = 0;
@@ -4178,8 +4268,9 @@
           if (hero.atkCd <= 0 && enemies.length) {
             hero.atkCd = 1.35;
             hero.combo = (hero.combo + 1) % 3;
-            hero.swingDur = hero.combo === 0 ? 0.42 : 0.32;
+            hero.swingDur = hero.combo === 0 ? 0.46 : 0.36;
             hero.swingT = hero.swingDur;
+            hero.swingDir = hero.combo === 0 ? 0 : (hero.combo === 1 ? 1 : -1);
 
             if (hero.combo === 0) {
               triggerClassFinisher(heroCls, st, floorY);
@@ -4194,29 +4285,32 @@
               }
               var frontEn = enemies[0];
               var fEy = frontEn.y || floorY;
+              var wTrCol0 = getTrait("weapon", activeSlotTrait("weapon")).col || heroCls.trim;
               hero.hitCount++;
 
               if (heroCls.id === "grovewarden") {
-                hero.dashX = -10; hero.dashY = 0;
-                var wTrCol = getTrait("weapon", activeSlotTrait("weapon")).col;
-                var av = aimProjVel(hero.x + 26, hero.y - 48, frontEn.x, fEy - 44, 750);
+                hero.dashX = -12; hero.dashY = -4;
+                var av = aimProjVel(hero.x + 28, hero.y - 52, frontEn.x, fEy - 44, 780);
                 spawnProj({
-                  kind: "arrow", fromEnemy: false, heroWeapon: true, astral: astralHit,
-                  x: hero.x + 26, y: hero.y - 48,
-                  vx: av.vx, vy: av.vy, dmg: dmg, col: astralHit ? "#38bdf8" : (isCrit ? "#fde047" : (wTrCol || "#34d399")), crit: isCrit || astralHit,
+                  kind: "arrow", fromEnemy: false, heroWeapon: true, astral: astralHit, big: isCrit || astralHit,
+                  x: hero.x + 28, y: hero.y - 52,
+                  vx: av.vx, vy: av.vy, dmg: dmg, col: astralHit ? "#38bdf8" : (isCrit ? "#fde047" : (wTrCol0 || "#34d399")), crit: isCrit || astralHit,
                   chill: (isCrit || hasTrait("frostfang")) ? (3.5 * statusMult()) : 0,
                   pierce: astralHit || (activeWeatherId() === "wind"), ttl: 1.2
                 });
               } else {
-                // Calm, grounded martial step-forward (zero pinball teleporting!)
+                // Real melee dash-lunge into sword reach + on-target curved blade slash!
                 if (heroCls.id !== "dawnweaver") {
-                  hero.dashX = 24;
-                  hero.dashY = (fEy - hero.y) * 0.12;
+                  hero.dashX = Math.max(85, Math.min(185, frontEn.x - hero.x - 102));
+                  hero.dashY = (fEy - hero.y) * 0.42;
+                  spawnDust(hero.x + 4, hero.y + 2, "rgba(214, 196, 170, 0.45)", 3, -1);
+                  fx.push({ kind: "sword_arc", x: frontEn.x - 8, y: fEy - frontEn.sz, col: astralHit ? "#38bdf8" : wTrCol0, dir: hero.swingDir, sz: isCrit ? 52 : 42, ttl: 0.30 });
                 } else {
-                  hero.dashX = 14; hero.dashY = 0;
+                  hero.dashX = 24; hero.dashY = -6;
+                  fx.push({ kind: "chain", x1: hero.x + hero.dashX + 26, y1: hero.y + hero.dashY - 52, x2: frontEn.x, y2: fEy - frontEn.sz, col: astralHit ? "#38bdf8" : wTrCol0, ttl: 0.24 });
                 }
-                if (heroCls.id === "dawnweaver" || astralHit) {
-                  fx.push({ kind: "chain", x1: hero.x + hero.dashX + 24, y1: hero.y + hero.dashY - 48, x2: frontEn.x, y2: fEy - frontEn.sz, col: astralHit ? "#38bdf8" : "#34d399", ttl: 0.22 });
+                if (astralHit && heroCls.id !== "dawnweaver") {
+                  fx.push({ kind: "chain", x1: hero.x + hero.dashX + 24, y1: hero.y + hero.dashY - 48, x2: frontEn.x, y2: fEy - frontEn.sz, col: "#38bdf8", ttl: 0.22 });
                 }
                 damageEnemy(frontEn, dmg, isCrit || astralHit, astralHit ? "#38bdf8" : (isCrit ? "#fde047" : "#fff6e5"), floorY, { pierce: astralHit });
                 applyHeroWeaponProcs(frontEn, dmg, isCrit || astralHit, astralHit, floorY);
@@ -4639,23 +4733,27 @@
           ctx.fillStyle = "#ffffff";
           ctx.beginPath(); ctx.arc(dp.x, dp.y, 5, 0, Math.PI * 2); ctx.fill();
         } else {
-          // Feathered Elven Arrow / Frost Lance rotated along 2.5D flight angle!
+          // Bold Luminous Energy Lance / Feathered Elven Arrow with comet-ribbon trail!
           var aAng = Math.atan2(dp.vy || 0, dp.vx || 1);
+          var aSc = dp.big ? 1.35 : 1.08;
           ctx.save();
           ctx.translate(dp.x, dp.y);
           ctx.rotate(aAng);
           ctx.fillStyle = dp.col || "#34d399";
-          ctx.globalAlpha = 0.35;
+          ctx.globalAlpha = 0.45;
           ctx.beginPath();
-          ctx.moveTo(8, 0); ctx.lineTo(-36, -3.5); ctx.lineTo(-36, 3.5);
+          ctx.moveTo(12 * aSc, 0); ctx.lineTo(-52 * aSc, -5.5 * aSc); ctx.lineTo(-52 * aSc, 5.5 * aSc);
+          ctx.closePath(); ctx.fill();
+          ctx.globalAlpha = 0.92;
+          ctx.fillStyle = "#fffbeb";
+          ctx.beginPath();
+          ctx.moveTo(10 * aSc, 0); ctx.lineTo(-26 * aSc, -2.0 * aSc); ctx.lineTo(-26 * aSc, 2.0 * aSc);
           ctx.closePath(); ctx.fill();
           ctx.globalAlpha = 1;
-          ctx.strokeStyle = "#fde68a"; ctx.lineWidth = 1.8;
-          ctx.beginPath(); ctx.moveTo(-16, 0); ctx.lineTo(6, 0); ctx.stroke();
           ctx.fillStyle = dp.col || "#34d399";
-          ctx.beginPath(); ctx.moveTo(11, 0); ctx.lineTo(3, -3.5); ctx.lineTo(3, 3.5); ctx.closePath(); ctx.fill();
-          ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 1.2;
-          ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-19, -3.5); ctx.moveTo(-14, 0); ctx.lineTo(-19, 3.5); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(15 * aSc, 0); ctx.lineTo(4 * aSc, -4.5 * aSc); ctx.lineTo(4 * aSc, 4.5 * aSc); ctx.closePath(); ctx.fill();
+          ctx.strokeStyle = "rgba(255,255,255,0.92)"; ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.moveTo(-16 * aSc, 0); ctx.lineTo(-23 * aSc, -4.5 * aSc); ctx.moveTo(-16 * aSc, 0); ctx.lineTo(-23 * aSc, 4.5 * aSc); ctx.stroke();
           ctx.restore();
         }
       }
@@ -4695,6 +4793,18 @@
           var wProg = Math.max(0.05, 1 - ef.ttl / 0.48);
           var wR = 32 + wProg * 125;
           drawCrescentBlade(ctx, ef.x + wProg * 28, ef.y, wR, -0.78, 0.78, ef.col || "#d4af37", Math.max(0, 1 - wProg) * 0.92);
+        } else if (ef.kind === "sword_arc") {
+          var saP = Math.max(0.05, 1 - ef.ttl / 0.36);
+          var saAl = Math.max(0, 1 - saP);
+          var saR = (ef.sz || 46) * (0.78 + saP * 0.38);
+          if (ef.dir === 0) {
+            drawCrescentBlade(ctx, ef.x, ef.y, saR, -1.35 + saP * 0.4, 0.55 + saP * 0.5, ef.col || "#fde047", saAl * 0.92);
+            drawCrescentBlade(ctx, ef.x + 8, ef.y, saR * 0.88, -0.55 - saP * 0.5, 1.35 - saP * 0.4, "#fffbeb", saAl * 0.65);
+          } else if (ef.dir > 0) {
+            drawCrescentBlade(ctx, ef.x, ef.y, saR, -1.45 + saP * 0.55, 0.45 + saP * 0.65, ef.col || "#fde047", saAl * 0.92);
+          } else {
+            drawCrescentBlade(ctx, ef.x, ef.y, saR, -0.45 - saP * 0.65, 1.45 - saP * 0.55, ef.col || "#fde047", saAl * 0.92);
+          }
         } else if (ef.kind === "mirror_flash") {
           var mfP = Math.max(0.05, 1 - ef.ttl / 0.36);
           var mfAl = Math.max(0, 1 - mfP);

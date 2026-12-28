@@ -1,5 +1,10 @@
 # Sunspire Changelog
 
+## v0.2.4 (2026-12-28) — Dynamic Hero Weapon Swings & Dash-Strike Choreography
+- **Animated Forged Spectral Weapons:** Added a physically sweeping Greatsword/Runeblade for Sunblade & Ashen Vow (alternating overhead downward chops, upward backhand slashes, and double-arc finisher cleaves), a radiant drawing Elven Longbow + knocked energy arrow & muzzle shock-ring for Grovewarden, and overhead Runic Staff sweeps for Dawnweaver — all tinted to your active Weapon Talent.
+- **Full-Arena Melee Dash-Strikes:** Sunblade & Ashen Vow now lunge right into melee range of the enemy with multi-ghost motion afterimages, ground dust kicks, and curved `sword_arc` slashes across the target; Grovewarden performs an agile backstep-hop on finishers/ults with bolder comet-tailed arrows.
+- **Readable 2x Swing Cadence:** Tuned Hero swing & dash spring-back decay so every sword arc and bow draw reads cleanly even at 2x Combat Speed.
+
 ## v0.2.3 (2026-12-28) — Combat Animation & Signature VFX Overhaul
 - **Mirror Prism Deflect Polish:** Added a glowing hexagonal prism barrier flash, refraction ring, and orbiting crystal flare on every reflected orb.
 - **Enemy Death Dissolve & Ground Shockwaves:** Slain foes and Bosses now recoil, fade, and shatter with 2.5D perspective ground shockwave rings and embers instead of disappearing in one frame.
