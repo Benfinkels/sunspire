@@ -282,13 +282,14 @@
 
   var hero = {
     x: 288, y: 446, hp: 160, maxHp: 160, barrier: 0, atkCd: 0,
-    swingT: 0, swingDur: 0.28, hurtT: 0,
+    swingT: 0, swingDur: 0.28, hurtT: 0, mirrorFlashT: 0,
     dashX: 0, dashY: 0, combo: 0, ult: 0, hitCount: 0, hitsTaken: 0,
     finisherCount: 0, astralCharges: 0
   };
   var compCds = [1.5, 2.2];
   var compAnim = [0, 0];
   var enemies = [];
+  var dying = [];
   var beams = [];
   var fx = [];
   var projs = [];
@@ -1166,7 +1167,8 @@
     checkUberAchievements(false);
     addShake(4.2, 0.18);
     hitStopT = Math.max(hitStopT, 0.045);
-    fx.push({ kind: "burst", x: en.x, y: ey - en.sz, col: hasUber("solar_sovereign") ? "#fde047" : "#38bdf8", ttl: 0.42 });
+    fx.push({ kind: "ice_shatter", x: en.x, y: ey - en.sz, col: hasUber("solar_sovereign") ? "#fde047" : "#38bdf8", ttl: 0.44 });
+    fx.push({ kind: "shock_ring", x: en.x, y: ey + 2, col: hasUber("solar_sovereign") ? "#fde047" : "#38bdf8", rMax: 92, ttl: 0.40 });
     spawnSparks(en.x, ey - en.sz, "#38bdf8", 8, 0);
     spawnSparks(en.x, ey - en.sz, "#ff5733", 8, 0);
     pushPop(en.x, ey - en.sz * 2.3 - 20, hasUber("solar_sovereign") ? "☀ SOLAR SHATTER!" : "❄🔥 THERMAL SHATTER!", hasUber("solar_sovereign") ? "#fde047" : "#38bdf8", 1.5, true);
@@ -1234,6 +1236,8 @@
         var synMult = hasTrait("synergy_std") ? (1 + 0.45 * traitPotency("synergy_std")) : 1.0;
         dmg *= 1.55 * synMult;
         col = "#c084fc";
+        fx.push({ kind: "curse_sigil", x: en.x, y: ey + 2, col: "#c084fc", ttl: 0.48 });
+        fx.push({ kind: "slash_x", x: en.x, y: ey - en.sz, col: "#c084fc", sz: 34, ttl: 0.30 });
         trackBounty("synergies", 1);
         if (dd.stats) dd.stats.synergies = (dd.stats.synergies || 0) + 1;
         dpsSrc = "synergy";
@@ -1286,6 +1290,9 @@
 
     var hitCol = col || (isCrit ? "#facc15" : "#fff6e5");
     if (!opts.noSparks) spawnSparks(en.x - en.sz * 0.2, ey - en.sz * 0.95, hitCol, isCrit ? 4 : 2, 1);
+    if (isCrit && !opts.noSparks && fx.length < 28) {
+      fx.push({ kind: "slash_x", x: en.x + (Math.random() - 0.5) * 14, y: ey - en.sz * 0.95, col: hitCol, sz: en.boss ? 28 : 22, ttl: 0.24 });
+    }
 
     pushPop(
       en.x + (Math.random() - 0.5) * 18,
@@ -1311,6 +1318,15 @@
         trackBounty("kills", 1);
         if (wxId !== "clear" && dd.stats) dd.stats.weatherKills = (dd.stats.weatherKills || 0) + 1;
         var dy = dead.y || floorY;
+        if (dying.length >= 6) dying.shift();
+        dying.push({
+          x: dead.x + (dead.kbX || 0), y: dy, sprite: dead.sprite, arch: dead.arch, boss: !!dead.boss,
+          sc: dead.depthScale || 1.0, ttl: dead.boss ? 0.58 : 0.36, maxT: dead.boss ? 0.58 : 0.36,
+          col: dead.boss ? "#fde047" : "#fb923c"
+        });
+        fx.push({ kind: "shock_ring", x: dead.x, y: dy + 2, col: dead.boss ? "#fde047" : "#fb923c", rMax: dead.boss ? 115 : 54, ttl: dead.boss ? 0.52 : 0.32 });
+        spawnDust(dead.x, dy + 2, dead.boss ? "rgba(253, 224, 71, 0.55)" : "rgba(214, 196, 170, 0.50)", dead.boss ? 8 : 4, 1);
+        spawnSparks(dead.x, dy - dead.sz, dead.boss ? "#fde047" : "#fb923c", dead.boss ? 14 : 6, 0);
         var g = Math.round((dead.boss ? 110 : 18) * (1 + dd.depth * 0.5) * lootMult);
         var xp = Math.round((dead.boss ? 120 : 22) * (1 + dd.depth * 0.35) * xpMult);
         dd.gold += g; dd.xp += xp;
@@ -1463,8 +1479,14 @@
     hero.hitsTaken++;
     if (hasTrait("phase") && (hero.hitsTaken % 4 === 0)) {
       sfx("dodge");
+      fx.push({ kind: "phase_blink", x: hero.x, y: hero.y, col: "#34d399", ttl: 0.34 });
+      hero.dashX = -22;
+      spawnSparks(hero.x, hero.y - 46, "#34d399", 8, -1);
       pushPop(hero.x, floorY - 96, "✨ DODGE COUNTER!", "#34d399", 1.2, false);
-      if (attacker) damageEnemy(attacker, heroStats().atk * 1.6 * traitPotency("phase"), true, "#34d399", floorY, { pierce: true });
+      if (attacker) {
+        fx.push({ kind: "slash_x", x: attacker.x, y: (attacker.y || floorY) - attacker.sz, col: "#34d399", sz: 32, ttl: 0.28 });
+        damageEnemy(attacker, heroStats().atk * 1.6 * traitPotency("phase"), true, "#34d399", floorY, { pierce: true });
+      }
       return;
     }
 
@@ -1497,6 +1519,7 @@
         trackBounty("synergies", 1);
         if (dd.stats) dd.stats.synergies = (dd.stats.synergies || 0) + 1;
         fx.push({ kind: "wave", x: hero.x + 26, y: floorY - 30, col: "#fde047", ttl: 0.38 });
+        fx.push({ kind: "shock_ring", x: hero.x + 10, y: hero.y + 2, col: "#fde047", rMax: 95, ttl: 0.38 });
         pushPop(hero.x + 12, floorY - 105, "🛡 AEGIS COUNTER!", "#fde047", 1.25, false);
         for (var c = 0; c < enemies.length; c++) {
           damageEnemy(enemies[c], heroStats().atk * 1.15 * synMult * wardMult(), true, "#fde047", floorY, { pierce: true, src: "synergy" });
@@ -1515,6 +1538,8 @@
       hero.hurtT = isSlam ? 0.28 : 0.18;
       if (isSlam) {
         hitStopT = Math.max(hitStopT, 0.048);
+        fx.push({ kind: "shock_ring", x: hero.x + 6, y: hero.y + 3, col: "#ef4444", rMax: 105, ttl: 0.44 });
+        spawnDust(hero.x, hero.y + 3, "rgba(239, 68, 68, 0.48)", 7, -1);
         sfx("slamHit");
       } else {
         sfx("enemyHit");
@@ -1533,6 +1558,7 @@
       addShake(6.0, 0.28);
       hitStopT = Math.max(hitStopT, 0.048);
       fx.push({ kind: "meteor", x: hero.x + 70, y: floorY - 10, ttl: 0.45 });
+      fx.push({ kind: "shock_ring", x: hero.x + 50, y: floorY + 2, col: "#fb923c", rMax: 135, ttl: 0.48 });
       pushPop(hero.x + 40, floorY - 122, "🌋 MOLTEN QUAKE!", "#fb923c", 1.5, true);
       for (var mq = 0; mq < enemies.length; mq++) {
         enemies[mq].stunT = Math.max(enemies[mq].stunT || 0, 2.0);
@@ -1575,7 +1601,7 @@
       if (trg.freezeStacks >= 4) {
         trg.freezeStacks = 0;
         trg.stunT = Math.max(trg.stunT || 0, 1.8 * frostBoost);
-        fx.push({ kind: "burst", x: trg.x, y: fEy - trg.sz, col: "#38bdf8", ttl: 0.32 });
+        fx.push({ kind: "ice_shatter", x: trg.x, y: fEy - trg.sz, col: "#38bdf8", ttl: 0.38 });
         pushPop(trg.x, fEy - 88, "❄ FROZEN!", "#38bdf8", 1.1, false);
       }
     }
@@ -1747,7 +1773,8 @@
       var heal = Math.round(hero.maxHp * 0.18 * (st.healMult || 1.0));
       hero.hp = Math.min(hero.maxHp, hero.hp + heal);
       hero.barrier = Math.max(hero.barrier, Math.round(hero.maxHp * 0.30 * wardMult()));
-      fx.push({ kind: "burst", x: hero.x, y: hero.y - 44, col: "#fde047", ttl: 0.36 });
+      fx.push({ kind: "heal_beam", x1: ax + 10, y1: ay - 52, x2: hero.x, y2: hero.y - 46, col: "#fde047", ttl: 0.36 });
+      fx.push({ kind: "heal_pillar", x: hero.x, y: hero.y, col: "#fde047", ttl: 0.50 });
     } else if (comp.id === "ironwright") {
       var kDur = 0.74;
       var kvx = (target.x - (ax + 14)) / kDur;
@@ -1771,6 +1798,7 @@
     } else {
       target.witherT = Math.max(target.witherT || 0, 7.0);
       target.curseT = Math.max(target.curseT || 0, 7.0);
+      fx.push({ kind: "curse_sigil", x: target.x, y: ty + 2, col: "#c084fc", ttl: 0.52 });
       var vv = aimProjVel(ax + 10, ay - 40, target.x, ty - 42, 500);
       spawnProj({
         kind: "soul", fromEnemy: false, x: ax + 10, y: ay - 40, ty: ty - 40,
@@ -1781,6 +1809,7 @@
     // Heart of the Shroud Uber: Companion casts heal Hero 8% & launch a homing Emerald Shard!
     if (hasUber("heart_of_shroud")) {
       hero.hp = Math.min(hero.maxHp, hero.hp + hero.maxHp * 0.08 * (st.healMult || 1.0));
+      fx.push({ kind: "heal_pillar", x: hero.x, y: hero.y, col: "#34d399", ttl: 0.42 });
       var hv = aimProjVel(ax + 12, ay - 38, target.x, ty - 42, 680);
       spawnProj({
         kind: "arrow", fromEnemy: false, x: ax + 12, y: ay - 38,
@@ -3436,15 +3465,76 @@
       ctx.drawImage(sprGold, rx - 52 * sc, ry - 102 * sc, 104 * sc, 104 * sc);
       ctx.globalAlpha = 1;
     }
-    if (dd.equippedUber && sprGold) {
+    if (dd.equippedUber) {
       var uObj = getUberById(dd.equippedUber);
+      var uCol = (uObj && uObj.col) || "#fde047";
       ctx.save();
-      ctx.strokeStyle = (uObj && uObj.col) || "#fde047";
-      ctx.globalAlpha = 0.36 + 0.14 * Math.sin(t * 0.0045);
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(rx, ry + 2, 42 * sc, 11 * sc, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      if (dd.equippedUber === "chronoweaver_glass") {
+        // Rotating golden chronometer clockwork ring + sweeping hands beneath Hero
+        var cAng = t * 0.0014;
+        ctx.strokeStyle = "rgba(245, 208, 122, 0.55)";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.ellipse(rx, ry + 2, 46 * sc, 12 * sc, 0, 0, Math.PI * 2); ctx.stroke();
+        for (var ck = 0; ck < 8; ck++) {
+          var ca = cAng + ck * (Math.PI / 4);
+          ctx.fillStyle = ck % 2 === 0 ? "#fde047" : "rgba(245, 208, 122, 0.55)";
+          ctx.beginPath(); ctx.arc(rx + Math.cos(ca) * 44 * sc, ry + 2 + Math.sin(ca) * 11 * sc, ck % 2 === 0 ? 2.2 : 1.3, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.strokeStyle = "#fde047"; ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(rx, ry + 2); ctx.lineTo(rx + Math.cos(cAng * 2.4) * 34 * sc, ry + 2 + Math.sin(cAng * 2.4) * 8.5 * sc);
+        ctx.moveTo(rx, ry + 2); ctx.lineTo(rx + Math.cos(-cAng * 0.7) * 22 * sc, ry + 2 + Math.sin(-cAng * 0.7) * 5.5 * sc);
+        ctx.stroke();
+      } else if (dd.equippedUber === "solar_sovereign") {
+        var sAng = t * 0.0011;
+        ctx.strokeStyle = "rgba(253, 224, 71, 0.34)"; ctx.lineWidth = 2.0;
+        for (var sr = 0; sr < 8; sr++) {
+          var ra = sAng + sr * (Math.PI / 4);
+          ctx.beginPath();
+          ctx.moveTo(rx + Math.cos(ra) * 24 * sc, ry - 52 * sc + Math.sin(ra) * 24 * sc);
+          ctx.lineTo(rx + Math.cos(ra) * 48 * sc, ry - 52 * sc + Math.sin(ra) * 48 * sc);
+          ctx.stroke();
+        }
+      } else if (dd.equippedUber === "reapers_crown") {
+        for (var rw = 0; rw < 2; rw++) {
+          var rwa = t * 0.0032 + rw * Math.PI;
+          var rwx = rx + Math.cos(rwa) * 38 * sc;
+          var rwy = ry - 54 * sc + Math.sin(rwa * 1.4) * 14 * sc;
+          ctx.fillStyle = "rgba(192, 132, 252, 0.72)";
+          ctx.beginPath(); ctx.arc(rwx, rwy, 4.2, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = "#f5d0fe";
+          ctx.beginPath(); ctx.arc(rwx, rwy, 1.8, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (dd.equippedUber === "astral_conduit") {
+        var aAng = t * 0.0018;
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.50)"; ctx.lineWidth = 1.4;
+        ctx.beginPath(); ctx.ellipse(rx, ry + 2, 46 * sc, 11 * sc, 0, 0, Math.PI * 2); ctx.stroke();
+        for (var ak = 0; ak < 4; ak++) {
+          var aa = aAng + ak * (Math.PI / 2);
+          ctx.fillStyle = "#7dd3fc";
+          ctx.beginPath(); ctx.arc(rx + Math.cos(aa) * 44 * sc, ry - 48 * sc + Math.sin(aa) * 12 * sc, 2.6, 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (dd.equippedUber === "dragonhoard_crest") {
+        ctx.strokeStyle = "rgba(245, 158, 11, 0.62)"; ctx.lineWidth = 2.2;
+        ctx.beginPath(); ctx.ellipse(rx, ry + 2, 44 * sc, 11 * sc, 0, 0, Math.PI * 2); ctx.stroke();
+        for (var dg = 0; dg < 4; dg++) {
+          var dgp = ((t * 0.0014 + dg * 0.25) % 1);
+          ctx.globalAlpha = (1 - dgp) * 0.85;
+          ctx.fillStyle = "#fde047";
+          ctx.beginPath(); ctx.arc(rx + Math.sin(t * 0.004 + dg * 1.7) * 26 * sc, ry - dgp * 92 * sc, 2.4 * (1 - dgp * 0.5), 0, Math.PI * 2); ctx.fill();
+        }
+      } else if (dd.equippedUber === "stormcaller_eye") {
+        if (Math.sin(t * 0.018) > 0.35) {
+          drawJaggedBolt(ctx, rx - 30 * sc, ry - 64 * sc, rx + 26 * sc, ry - 36 * sc, "#60a5fa", 1.8);
+        }
+        ctx.strokeStyle = "rgba(96, 165, 250, 0.52)"; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.ellipse(rx, ry + 2, 44 * sc, 11 * sc, 0, 0, Math.PI * 2); ctx.stroke();
+      } else {
+        ctx.strokeStyle = uCol;
+        ctx.globalAlpha = 0.42 + 0.14 * Math.sin(t * 0.0045);
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(rx, ry + 2, 43 * sc, 11 * sc, 0, 0, Math.PI * 2); ctx.stroke();
+      }
       ctx.restore();
     }
     if (hasTrait("cinderbrand") && sprFire) {
@@ -3474,16 +3564,23 @@
       ctx.stroke();
       ctx.restore();
     }
-    // Floating Mirror Prism crystal orbiting beside Hero when slotted!
+    // Floating Mirror Prism crystal orbiting beside Hero (flares white-gold on orb deflect!)
     if (hasTrait("mirror_charm")) {
       var mpx = rx + 36 * sc + Math.cos(t * 0.004) * 5;
       var mpy = ry - 66 * sc + Math.sin(t * 0.006) * 5;
+      var mFlare = hero.mirrorFlashT > 0 ? (hero.mirrorFlashT / 0.38) : 0;
       ctx.save();
-      ctx.fillStyle = "#fde047";
+      if (mFlare > 0) {
+        ctx.strokeStyle = "rgba(253, 224, 71, " + (mFlare * 0.9).toFixed(2) + ")";
+        ctx.lineWidth = 2.0;
+        ctx.beginPath(); ctx.arc(mpx, mpy, 10 + (1 - mFlare) * 20, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.fillStyle = mFlare > 0.25 ? "#ffffff" : "#fde047";
       ctx.strokeStyle = "#fffbeb";
-      ctx.lineWidth = 1.1;
+      ctx.lineWidth = 1.2;
+      var mSc = 1 + mFlare * 0.45;
       ctx.beginPath();
-      ctx.moveTo(mpx, mpy - 8); ctx.lineTo(mpx + 5, mpy); ctx.lineTo(mpx, mpy + 8); ctx.lineTo(mpx - 5, mpy);
+      ctx.moveTo(mpx, mpy - 8 * mSc); ctx.lineTo(mpx + 5.5 * mSc, mpy); ctx.lineTo(mpx, mpy + 8 * mSc); ctx.lineTo(mpx - 5.5 * mSc, mpy);
       ctx.closePath(); ctx.fill(); ctx.stroke();
       ctx.restore();
     }
@@ -3509,6 +3606,13 @@
     var sprH = 108 * sc;
     if (spr) {
       var sprW = sprH * (spr.naturalWidth / Math.max(1, spr.naturalHeight));
+      // Subtle translucent lunge afterimage on finishers / ultimates / phase-dodge
+      if (dashing) {
+        ctx.save();
+        ctx.globalAlpha = 0.22;
+        ctx.drawImage(spr, Math.round(x - sprW * 0.5), Math.round(y + 2 - sprH), sprW, sprH);
+        ctx.restore();
+      }
       var tilt = Math.sin(t * 0.0018) * 0.010;
       if (hero.swingT > 0) {
         tilt = swingP < 0.25 ? -0.10 * (swingP / 0.25) : (0.14 * (1 - swingP));
@@ -3535,19 +3639,37 @@
       ctx.fillRect(rx - 14, ry - 82, 28, 20);
     }
 
-    // Tapered Crescent Energy Slash tinted & styled to Active Weapon Talent!
+    // Tapered Crescent Energy Slash (Melee) OR Glowing Elven Bow Arc (Grovewarden)!
     var wTrId = activeSlotTrait("weapon");
-    if (hero.swingT > 0 && swingP >= 0.18) {
-      var fade = Math.max(0, 1 - (swingP - 0.18) / 0.82);
-      var aStart = -1.25 + swingP * 0.50;
-      var aEnd = -0.15 + swingP * 1.30;
+    if (hero.swingT > 0 && swingP >= 0.14) {
+      var fade = Math.max(0, 1 - (swingP - 0.14) / 0.86);
       var slashCol = hero.astralCharges > 0 ? "#38bdf8" : (wTrId ? getTrait("weapon", wTrId).col : cls.trim);
-      var slashR = (wTrId === "cleave" || wTrId === "executioner") ? 56 * sc : 48 * sc;
-      drawCrescentBlade(ctx, rx + 28 * sc, ry - 50 * sc, slashR, aStart, aEnd, slashCol, fade * 0.85);
-      if (wTrId === "cleave") {
-        drawCrescentBlade(ctx, rx + 36 * sc, ry - 50 * sc, 64 * sc, aStart - 0.12, aEnd + 0.12, "#fde047", fade * 0.45);
-      } else if (wTrId === "storm_arc") {
-        drawJaggedBolt(ctx, rx + 22 * sc, ry - 60 * sc, rx + 66 * sc, ry - 42 * sc, "#34d399", 2.2);
+      if (cls.id === "grovewarden") {
+        // Radiant Bowstring Energy Arc + Release Flash for Ranged Hero!
+        ctx.save();
+        ctx.globalAlpha = fade * 0.90;
+        var bx0 = rx + 26 * sc, by0 = ry - 52 * sc;
+        ctx.strokeStyle = slashCol; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.arc(bx0 - 8 * sc, by0, 26 * sc, -0.82, 0.82); ctx.stroke();
+        ctx.strokeStyle = "#fffbeb"; ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(bx0 + 10 * sc, by0 - 19 * sc);
+        ctx.quadraticCurveTo(bx0 + (8 - swingP * 14) * sc, by0, bx0 + 10 * sc, by0 + 19 * sc);
+        ctx.stroke();
+        if (wTrId === "storm_arc") {
+          drawJaggedBolt(ctx, bx0 + 10 * sc, by0 - 16 * sc, bx0 + 30 * sc, by0 + 8 * sc, "#34d399", 1.8);
+        }
+        ctx.restore();
+      } else {
+        var aStart = -1.25 + swingP * 0.50;
+        var aEnd = -0.15 + swingP * 1.30;
+        var slashR = (wTrId === "cleave" || wTrId === "executioner") ? 56 * sc : 48 * sc;
+        drawCrescentBlade(ctx, rx + 28 * sc, ry - 50 * sc, slashR, aStart, aEnd, slashCol, fade * 0.85);
+        if (wTrId === "cleave") {
+          drawCrescentBlade(ctx, rx + 36 * sc, ry - 50 * sc, 64 * sc, aStart - 0.12, aEnd + 0.12, "#fde047", fade * 0.45);
+        } else if (wTrId === "storm_arc") {
+          drawJaggedBolt(ctx, rx + 22 * sc, ry - 60 * sc, rx + 66 * sc, ry - 42 * sc, "#34d399", 2.2);
+        }
       }
     }
 
@@ -3678,9 +3800,55 @@
         ctx.globalAlpha = 1;
       }
       if (en.chillT > 0) {
-        ctx.strokeStyle = "rgba(103, 232, 249, 0.72)";
+        ctx.strokeStyle = "rgba(103, 232, 249, 0.78)";
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.ellipse(ex, en.y + 2, (en.boss ? 44 : 28) * sc, 7 * sc, 0, 0, Math.PI * 2); ctx.stroke();
+        // Orbiting crystalline frost shards around chilled enemy
+        for (var fc = 0; fc < 3; fc++) {
+          var fa = t * 0.004 + fc * 2.09;
+          var fx0 = ex + Math.cos(fa) * (en.boss ? 34 : 22) * sc;
+          var fy0 = ey - sprH * 0.35 + Math.sin(fa * 1.3) * 10 * sc;
+          ctx.fillStyle = "rgba(186, 230, 253, 0.88)";
+          ctx.beginPath();
+          ctx.moveTo(fx0, fy0 - 5); ctx.lineTo(fx0 + 3, fy0); ctx.lineTo(fx0, fy0 + 5); ctx.lineTo(fx0 - 3, fy0);
+          ctx.closePath(); ctx.fill();
+        }
+        if (en.stunT > 0) {
+          // Translucent frost crystal encasement when Frozen!
+          ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+          ctx.strokeStyle = "rgba(224, 242, 254, 0.80)";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(ex, ey - sprH * 0.96);
+          ctx.lineTo(ex + (en.boss ? 36 : 22) * sc, ey - sprH * 0.45);
+          ctx.lineTo(ex + (en.boss ? 26 : 16) * sc, ey);
+          ctx.lineTo(ex - (en.boss ? 26 : 16) * sc, ey);
+          ctx.lineTo(ex - (en.boss ? 36 : 22) * sc, ey - sprH * 0.45);
+          ctx.closePath(); ctx.fill(); ctx.stroke();
+        }
+      }
+      if (en.burnT > 0) {
+        // Flickering orange-gold flame wisps rising around burning foe
+        for (var fb = 0; fb < 3; fb++) {
+          var bph = (t * 0.0042 + fb * 0.33 + ph) % 1;
+          var bx0 = ex + Math.sin(t * 0.008 + fb * 2.1) * (en.boss ? 24 : 15) * sc;
+          var by0 = ey - 14 - bph * sprH * 0.65;
+          ctx.globalAlpha = (1 - bph) * 0.82;
+          ctx.fillStyle = fb === 0 ? "#fde047" : "#fb923c";
+          ctx.beginPath(); ctx.arc(bx0, by0, (4.2 - bph * 2.5) * sc, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (en.curseT > 0) {
+        // Pulsing violet arcane curse rune beneath foe's feet
+        ctx.strokeStyle = "rgba(192, 132, 252, " + (0.45 + 0.25 * Math.sin(t * 0.008)).toFixed(2) + ")";
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.ellipse(ex, en.y + 3, (en.boss ? 48 : 30) * sc, (en.boss ? 11 : 7.5) * sc, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      if (en.shredT > 0) {
+        ctx.strokeStyle = "#fb923c"; ctx.lineWidth = 1.6;
+        var sy0 = ey - sprH * 0.62;
+        ctx.beginPath(); ctx.moveTo(ex - 9, sy0 - 5); ctx.lineTo(ex, sy0 + 4); ctx.lineTo(ex + 9, sy0 - 5); ctx.stroke();
       }
       if (en.arch === "brute" && en.guardT > 0) {
         ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2.6;
@@ -3705,12 +3873,21 @@
       }
     }
 
-    // Boss Slam Charge Gauge
+    // Boss Slam Charge Gauge + Pulsing Ground Danger Telegraph under Hero!
     if (en.boss && en.chargeT > 0) {
+      var slFrac = Math.min(1, en.chargeT / 2.8);
       var cwB = 114, chB = 8, cxB = ex - cwB * 0.5, cyB = topY - 34;
       ctx.fillStyle = "rgba(0,0,0,0.82)"; ctx.fillRect(cxB, cyB, cwB, chB);
-      ctx.fillStyle = "#dc2626"; ctx.fillRect(cxB + 1, cyB + 1, (cwB - 2) * Math.min(1, en.chargeT / 2.8), chB - 2);
+      ctx.fillStyle = "#dc2626"; ctx.fillRect(cxB + 1, cyB + 1, (cwB - 2) * slFrac, chB - 2);
       ctx.strokeStyle = "#d4af37"; ctx.lineWidth = 1; ctx.strokeRect(cxB, cyB, cwB, chB);
+      // ARPG-style expanding crimson danger ring around Hero showing exact Slam timing!
+      ctx.save();
+      ctx.fillStyle = "rgba(220, 38, 38, " + (0.10 + slFrac * 0.22).toFixed(2) + ")";
+      ctx.beginPath(); ctx.ellipse(hero.x, hero.y + 3, 52 * slFrac, 13 * slFrac, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "rgba(248, 113, 113, " + (0.45 + 0.35 * Math.sin(t * 0.022)).toFixed(2) + ")";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.ellipse(hero.x, hero.y + 3, 52, 13, 0, 0, Math.PI * 2); ctx.stroke();
+      ctx.restore();
     }
 
     // HP Bar + Boss Trait Tag + Status Pips
@@ -3885,6 +4062,7 @@
 
       if (hero.swingT > 0) hero.swingT = Math.max(0, hero.swingT - simDt);
       if (hero.hurtT > 0) hero.hurtT = Math.max(0, hero.hurtT - simDt);
+      if (hero.mirrorFlashT > 0) hero.mirrorFlashT = Math.max(0, hero.mirrorFlashT - dt);
       // Smooth elastic spring-back from Darkest-Dungeon dash strike
       var dashDecay = Math.max(0, 1 - simDt * 9.5);
       hero.dashX *= dashDecay;
@@ -3973,6 +4151,9 @@
             hero.barrier = Math.round(hero.maxHp * 0.65 * wardMult());
             compAnim[ci] = 0.55;
             compCds[ci] = comp.cd;
+            fx.push({ kind: "heal_beam", x1: cAnc.x + 10, y1: cAnc.y - 52, x2: hero.x, y2: hero.y - 46, col: "#fde047", ttl: 0.42 });
+            fx.push({ kind: "heal_pillar", x: hero.x, y: hero.y, col: "#fde047", ttl: 0.55 });
+            fx.push({ kind: "shock_ring", x: hero.x, y: hero.y + 2, col: "#fde047", rMax: 68, ttl: 0.40 });
             sfx("block");
             pushPop(cAnc.x, cAnc.y - 78, "LYRA: SLAM BARRIER!", "#fde047", 1.4, false);
           } else {
@@ -4124,7 +4305,10 @@
         pr.x += pr.vx * simDt;
         pr.y += pr.vy * simDt;
         if (pr.kind === "soul") pr.vy += ((pr.ty || (floorY - 34)) - pr.y) * 6 * simDt;
-        if (pr.kind === "keg") pr.vy += 520 * simDt;
+        if (pr.kind === "keg") {
+          pr.vy += 520 * simDt;
+          if (Math.random() < 0.45) spawnSparks(pr.x, pr.y - 8, "#fde047", 1, 0);
+        }
 
         var hitDone = false;
         if (pr.kind === "meteor_rock") {
@@ -4146,6 +4330,7 @@
           if (pr.y >= kegGround || (enemies.length && Math.abs(pr.x - enemies[0].x) < 34 && Math.abs(pr.y - (enemies[0].y || floorY) + 28) < 42)) {
             hitDone = true;
             fx.push({ kind: "meteor", x: pr.x, y: kegGround, ttl: 0.36 });
+            fx.push({ kind: "shock_ring", x: pr.x, y: kegGround + 6, col: "#fb923c", rMax: 90, ttl: 0.36 });
             spawnSparks(pr.x, kegGround - 6, "#fb923c", 9, 0);
             for (var ki = 0; ki < enemies.length; ki++) {
               if (Math.abs(enemies[ki].x - pr.x) < 160) {
@@ -4168,6 +4353,8 @@
             pr.dmg = st.atk * 2.5 * traitPotency("mirror_charm");
             pr.pierce = true;
             pr.ttl = 1.5;
+            hero.mirrorFlashT = 0.38;
+            fx.push({ kind: "mirror_flash", x: pr.x, y: pr.y, col: "#fde047", ttl: 0.36 });
             sfx("block");
             spawnSparks(pr.x, pr.y, "#fde047", 9, 1);
             pushPop(pr.x, pr.y - 26, "✦ MIRROR DEFLECT!", "#fde047", 1.25, true);
@@ -4206,6 +4393,10 @@
         var dp0 = dust[du];
         dp0.ttl -= dt; dp0.x += dp0.vx * dt; dp0.y += dp0.vy * dt; dp0.r = Math.max(0.5, dp0.r + 10 * dt);
         if (dp0.ttl <= 0) dust.splice(du, 1);
+      }
+      for (var dyi = dying.length - 1; dyi >= 0; dyi--) {
+        dying[dyi].ttl -= dt;
+        if (dying[dyi].ttl <= 0) dying.splice(dyi, 1);
       }
       for (var bi = beams.length - 1; bi >= 0; bi--) { beams[bi].ttl -= dt; if (beams[bi].ttl <= 0) beams.splice(bi, 1); }
       for (var fi = fx.length - 1; fi >= 0; fi--) { fx[fi].ttl -= dt; if (fx[fi].ttl <= 0) fx.splice(fi, 1); }
@@ -4384,6 +4575,30 @@
         else drawEnemy(ctx, du0.en, pal, t);
       }
 
+      // Dissolving Slain Enemies (smooth recoil + fade instead of instant pop!)
+      for (var ddi = 0; ddi < dying.length; ddi++) {
+        var de = dying[ddi];
+        var dFrac = Math.max(0, de.ttl / de.maxT);
+        var dSpr = getImg(de.sprite) || getImg(D.ENEMY_SPRITES && D.ENEMY_SPRITES[de.boss ? "boss" : de.arch]);
+        var dH = (de.boss ? 150 : (de.arch === "brute" ? 104 : (de.arch === "cultist" ? 98 : 78))) * de.sc;
+        ctx.save();
+        ctx.globalAlpha = dFrac * 0.85;
+        ctx.translate(Math.round(de.x + (1 - dFrac) * 26), Math.round(de.y + (1 - dFrac) * 8));
+        ctx.rotate((1 - dFrac) * 0.38);
+        ctx.scale(1 - (1 - dFrac) * 0.16, 1 - (1 - dFrac) * 0.16);
+        if (dSpr) {
+          var dW = dH * (dSpr.naturalWidth / Math.max(1, dSpr.naturalHeight));
+          ctx.drawImage(dSpr, -dW * 0.5, -dH, dW, dH);
+        }
+        ctx.restore();
+        if (sprGold && dFrac > 0.45) {
+          ctx.globalAlpha = (dFrac - 0.45) * 1.1;
+          var glSz = de.boss ? 150 : 84;
+          ctx.drawImage(sprGold, de.x - glSz * 0.5, de.y - dH * 0.5 - glSz * 0.5, glSz, glSz);
+          ctx.globalAlpha = 1;
+        }
+      }
+
       // High-Fantasy 2.5D Projectiles (Angled along true 2D flight path!)
       for (var dr = 0; dr < projs.length; dr++) {
         var dp = projs[dr];
@@ -4480,6 +4695,130 @@
           var wProg = Math.max(0.05, 1 - ef.ttl / 0.48);
           var wR = 32 + wProg * 125;
           drawCrescentBlade(ctx, ef.x + wProg * 28, ef.y, wR, -0.78, 0.78, ef.col || "#d4af37", Math.max(0, 1 - wProg) * 0.92);
+        } else if (ef.kind === "mirror_flash") {
+          var mfP = Math.max(0.05, 1 - ef.ttl / 0.36);
+          var mfAl = Math.max(0, 1 - mfP);
+          ctx.save();
+          ctx.translate(ef.x, ef.y);
+          ctx.strokeStyle = "rgba(253, 224, 71, " + (mfAl * 0.95).toFixed(2) + ")";
+          ctx.lineWidth = 2.6 * mfAl + 0.6;
+          ctx.beginPath();
+          var hexR = 14 + mfP * 22;
+          for (var hx = 0; hx < 6; hx++) {
+            var ha0 = hx * (Math.PI / 3) - Math.PI / 6;
+            if (hx === 0) ctx.moveTo(Math.cos(ha0) * hexR * 0.72, Math.sin(ha0) * hexR);
+            else ctx.lineTo(Math.cos(ha0) * hexR * 0.72, Math.sin(ha0) * hexR);
+          }
+          ctx.closePath(); ctx.stroke();
+          ctx.strokeStyle = "rgba(255, 251, 235, " + (mfAl * 0.85).toFixed(2) + ")";
+          ctx.lineWidth = 1.4;
+          ctx.beginPath(); ctx.arc(0, 0, 10 + mfP * 38, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+        } else if (ef.kind === "ice_shatter") {
+          var icP = Math.max(0.05, 1 - ef.ttl / 0.44);
+          var icAl = Math.max(0, 1 - icP);
+          ctx.save();
+          ctx.translate(ef.x, ef.y);
+          ctx.strokeStyle = ef.col || "#38bdf8";
+          ctx.globalAlpha = icAl * 0.92;
+          ctx.lineWidth = 2.2;
+          for (var spk = 0; spk < 6; spk++) {
+            var sa0 = spk * (Math.PI / 3) + icP * 0.3;
+            var rIn = 8 + icP * 18, rOut = 20 + icP * 44;
+            ctx.beginPath();
+            ctx.moveTo(Math.cos(sa0) * rIn, Math.sin(sa0) * rIn);
+            ctx.lineTo(Math.cos(sa0) * rOut, Math.sin(sa0) * rOut);
+            ctx.stroke();
+          }
+          ctx.strokeStyle = "#e0f2fe"; ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          var dr0 = 10 + icP * 36;
+          ctx.moveTo(0, -dr0); ctx.lineTo(dr0, 0); ctx.lineTo(0, dr0); ctx.lineTo(-dr0, 0);
+          ctx.closePath(); ctx.stroke();
+          ctx.restore();
+        } else if (ef.kind === "heal_pillar") {
+          var hpP = Math.max(0.05, 1 - ef.ttl / 0.50);
+          var hpAl = Math.max(0, 1 - hpP);
+          ctx.save();
+          ctx.globalAlpha = hpAl * 0.42;
+          var hCol = ef.col || "#fde047";
+          var hg = ctx.createLinearGradient(ef.x, ef.y - 125, ef.x, ef.y + 4);
+          hg.addColorStop(0, "rgba(253,224,71,0)");
+          hg.addColorStop(0.5, hCol);
+          hg.addColorStop(1, "rgba(253,224,71,0)");
+          ctx.fillStyle = hg;
+          ctx.fillRect(ef.x - 24, ef.y - 125, 48, 128);
+          ctx.globalAlpha = hpAl * 0.92;
+          ctx.strokeStyle = hCol; ctx.lineWidth = 1.8;
+          for (var pl = 0; pl < 3; pl++) {
+            var px1 = ef.x + (pl - 1) * 18;
+            var py1 = ef.y - 24 - hpP * 76 - pl * 12;
+            ctx.beginPath();
+            ctx.moveTo(px1 - 4, py1); ctx.lineTo(px1 + 4, py1);
+            ctx.moveTo(px1, py1 - 4); ctx.lineTo(px1, py1 + 4);
+            ctx.stroke();
+          }
+          ctx.restore();
+        } else if (ef.kind === "heal_beam") {
+          var hbAl = Math.min(1, ef.ttl / 0.36);
+          ctx.save();
+          ctx.globalAlpha = hbAl * 0.85;
+          ctx.strokeStyle = ef.col || "#fde047"; ctx.lineWidth = 3.2;
+          var mx = (ef.x1 + ef.x2) * 0.5, my = Math.min(ef.y1, ef.y2) - 34;
+          ctx.beginPath(); ctx.moveTo(ef.x1, ef.y1); ctx.quadraticCurveTo(mx, my, ef.x2, ef.y2); ctx.stroke();
+          ctx.strokeStyle = "#fffbeb"; ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(ef.x1, ef.y1); ctx.quadraticCurveTo(mx, my, ef.x2, ef.y2); ctx.stroke();
+          ctx.restore();
+        } else if (ef.kind === "curse_sigil") {
+          var csP = Math.max(0.05, 1 - ef.ttl / 0.52);
+          var csAl = Math.max(0, 1 - csP);
+          ctx.save();
+          ctx.globalAlpha = csAl * 0.88;
+          ctx.strokeStyle = ef.col || "#c084fc"; ctx.lineWidth = 2.0;
+          var csR = 24 + csP * 28;
+          ctx.beginPath(); ctx.ellipse(ef.x, ef.y, csR, csR * 0.28, 0, 0, Math.PI * 2); ctx.stroke();
+          for (var cv = 0; cv < 4; cv++) {
+            var cva = csP * 3.0 + cv * (Math.PI / 2);
+            var vx0 = ef.x + Math.cos(cva) * csR * 0.85;
+            var vy0 = ef.y + Math.sin(cva) * csR * 0.24;
+            ctx.beginPath(); ctx.moveTo(vx0, vy0); ctx.lineTo(vx0, vy0 - 26 * csAl - 8); ctx.stroke();
+          }
+          ctx.restore();
+        } else if (ef.kind === "slash_x") {
+          var sxP = Math.max(0.05, 1 - ef.ttl / 0.28);
+          var sxAl = Math.max(0, 1 - sxP);
+          var slS = (ef.sz || 24) * (0.65 + sxP * 0.65);
+          ctx.save();
+          ctx.translate(ef.x, ef.y);
+          ctx.globalAlpha = sxAl;
+          ctx.strokeStyle = ef.col || "#fde047"; ctx.lineWidth = 3.2 * sxAl + 0.8;
+          ctx.beginPath();
+          ctx.moveTo(-slS, -slS * 0.72); ctx.lineTo(slS, slS * 0.72);
+          ctx.moveTo(slS, -slS * 0.72); ctx.lineTo(-slS, slS * 0.72);
+          ctx.stroke();
+          ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(-slS * 0.55, -slS * 0.40); ctx.lineTo(slS * 0.55, slS * 0.40);
+          ctx.moveTo(slS * 0.55, -slS * 0.40); ctx.lineTo(-slS * 0.55, slS * 0.40);
+          ctx.stroke();
+          ctx.restore();
+        } else if (ef.kind === "shock_ring") {
+          var srP = Math.max(0.05, 1 - ef.ttl / 0.48);
+          var srAl = Math.max(0, 1 - srP);
+          var srR = 14 + srP * (ef.rMax || 86);
+          ctx.save();
+          ctx.globalAlpha = srAl * 0.86;
+          ctx.strokeStyle = ef.col || "#fde047"; ctx.lineWidth = 2.6 * srAl + 0.6;
+          ctx.beginPath(); ctx.ellipse(ef.x, ef.y, srR, srR * 0.26, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
+        } else if (ef.kind === "phase_blink") {
+          var pbP = Math.max(0.05, 1 - ef.ttl / 0.34);
+          var pbAl = Math.max(0, 1 - pbP);
+          ctx.save();
+          ctx.globalAlpha = pbAl * 0.75;
+          ctx.strokeStyle = ef.col || "#34d399"; ctx.lineWidth = 2.0;
+          ctx.beginPath(); ctx.ellipse(ef.x, ef.y - 46, 22 + pbP * 20, 44 - pbP * 10, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.restore();
         } else if (ef.kind === "burst") {
           var bProg = Math.max(0.05, 1 - ef.ttl / 0.45);
           if (sprGold) {
@@ -4535,7 +4874,7 @@
         bVig.addColorStop(1, "rgba(70, 8, 16, 0)");
         ctx.fillStyle = bVig;
         ctx.fillRect(0, 0, cw, 78);
-        if (bossIntroT > 0) {
+        if (bossIntroT > 0 && enemies.length && enemies[0].boss) {
           var bAl = Math.min(1, bossIntroT * 1.4, (1.6 - bossIntroT) * 4.5);
           var bossEn = enemies[0];
           var btInfo = D.BOSS_TRAITS[bossEn.bossTrait] || D.BOSS_TRAITS.armored;

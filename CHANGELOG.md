@@ -1,5 +1,11 @@
 # Sunspire Changelog
 
+## v0.2.3 (2026-12-28) — Combat Animation & Signature VFX Overhaul
+- **Mirror Prism Deflect Polish:** Added a glowing hexagonal prism barrier flash, refraction ring, and orbiting crystal flare on every reflected orb.
+- **Enemy Death Dissolve & Ground Shockwaves:** Slain foes and Bosses now recoil, fade, and shatter with 2.5D perspective ground shockwave rings and embers instead of disappearing in one frame.
+- **Signature Skill & Status VFX:** Added bespoke animations for Thermal Shatter & Freeze (`ice_shatter` frost spikes + crystal encasement), Lyra Dawnpriestess (`heal_beam` + rising golden `heal_pillar`), Vex Duskhexer & Soul Execute (`curse_sigil` violet rune circles), Crit/Execute impacts (`slash_x`), Gilded Veil Phase-Blink dodge afterimages, Borin Powder Keg fuse trails, Grovewarden glowing Elven bow arcs, and pulsing Boss Slam ground danger telegraphs.
+- **Unique Active Uber Talent Auras:** Equipped Uber Talents now render iconic hero visuals (e.g. rotating golden clockwork ring & sweeping hands for Chronoweaver's Hourglass, Solar Sovereign sun-corona rays, Reaper's Crown shadow wisps, Dragonhoard rising gold embers, Stormcaller arcs).
+
 ## v0.2.2 (2026-12-28) — Endgame Gold Sinks & Zero-Clutter Auto-Salvage
 - **Gold → Shards Transmute & Direct Gold Tempering:** Added a **Buy Shards** button (`+10✦` to `+100✦` scaling with Ascension) right beside **Forge Set** in `HERO`, and made **Temper / Masterwork** seamlessly spend Gold whenever Shards run low so late-game Gold hoards always convert into real power.
 - **AUTO: JUICED Crossroads Standing Order:** Players with surplus Gold can now set Crossroads to auto-spend Gold on Juiced Gauntlets (3x Shards, Mythic Sets, 3x Uber odds) while AFK, safely falling back to Elite if Gold dips.
