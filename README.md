@@ -1,20 +1,20 @@
 # Sunspire
 
-An endless high-fantasy idle tactical crawler built to run cleanly as a standalone desktop corner app or iPhone home-screen app.
+An endless idle tactical crawler that runs in the corner of your desktop or straight from an iPhone home screen. No downloads or store installs needed.
 
-## Install (No Downloads or Setup Required)
+## Install
 
-### Windows Laptop (Edge or Chrome)
-1. Open the Sunspire link in **Microsoft Edge** or **Google Chrome**.
-2. Click the **Install Sunspire** icon on the right side of the address bar.
-3. Launch it from your Desktop or Start Menu — resize the window into a small corner idle window or maximize it anytime.
+### Windows (Edge or Chrome)
+1. Open the Sunspire link in Edge or Chrome.
+2. Click the Install Sunspire icon on the right side of the address bar.
+3. Launch it from your Desktop or Start Menu. You can shrink it into a small corner window while it idles or maximize it whenever you want to play.
 
 ### iPhone (Safari)
-1. Open the Sunspire link in **Safari**.
-2. Tap the **Share** button (square with up arrow) → **Add to Home Screen**.
-3. Open **Sunspire** from your home screen (rotate sideways for full-screen view).
+1. Open the Sunspire link in Safari.
+2. Tap the Share button (the square with the up arrow) and pick Add to Home Screen.
+3. Open Sunspire from your home screen. Rotate sideways if you want the full-screen view.
 
-## Moving Saves & Sending Feedback
-Tap the **⚙** icon in the top-right corner of the game banner to:
-- **Copy Playtest Report** (grabs your current Floor, Hero, Gear, and optional notes to paste in a text/email).
-- **Copy / Load Save Code** (move your run between your Windows laptop and iPhone anytime).
+## Saves and Feedback
+Tap the ⚙ icon in the top-right corner of the game banner for two quick options:
+- Copy Playtest Report: grabs your current Floor, Hero, Gear, and any notes you add so you can paste them into a text or email.
+- Copy / Load Save Code: moves your current run between your Windows laptop and iPhone.
